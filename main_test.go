@@ -22,6 +22,52 @@ import (
 	"github.com/spf13/afero"
 )
 
+func TestArtifactsListEmptyJSON(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "acme")
+	t.Setenv("BUILDKITE_API_TOKEN", "test-token")
+	t.Setenv("BK_TELEMETRY", "false")
+
+	for _, tt := range []struct {
+		name string
+		path string
+	}{
+		{name: "unfiltered"},
+		{name: "path filter", path: "logs/*.json"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				const endpoint = "/v2/organizations/acme/pipelines/widgets/builds/42/artifacts"
+				if r.Method != http.MethodGet || r.URL.Path != endpoint {
+					t.Errorf("request = %s %s, want GET %s", r.Method, r.URL.Path, endpoint)
+				}
+				if got := r.URL.Query().Get("path"); got != tt.path {
+					t.Errorf("path filter = %q, want %q", got, tt.path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, "[]")
+			}))
+			defer server.Close()
+			t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+
+			args := []string{"artifacts", "list", "42", "--pipeline", "widgets", "--json", "--no-input", "--quiet"}
+			if tt.path != "" {
+				args = append(args, "--path", tt.path)
+			}
+			code, stdout, stderr := runCLI(t, args...)
+			if code != 0 || requests != 1 {
+				t.Fatalf("exit=%d requests=%d stderr=%s", code, requests, stderr)
+			}
+			if got := strings.TrimSpace(stdout); got != "[]" {
+				t.Errorf("JSON output = %q, want []", got)
+			}
+		})
+	}
+}
+
 func TestQueueHostedCreate(t *testing.T) {
 	for _, tt := range []struct {
 		name string
