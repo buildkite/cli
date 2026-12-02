@@ -69,7 +69,7 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var queues []buildkite.ClusterQueue
+	queues := []buildkite.ClusterQueue{}
 	page := 1
 	var previousFirstQueueID string
 

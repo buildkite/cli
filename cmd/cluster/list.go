@@ -2,7 +2,6 @@ package cluster
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -85,10 +84,6 @@ func listClusters(ctx context.Context, f *factory.Factory) ([]buildkite.Cluster,
 		return apiErr
 	}); err != nil {
 		return nil, fmt.Errorf("error fetching cluster list: %v", err)
-	}
-
-	if len(clusters) < 1 {
-		return nil, errors.New("no clusters found in organization")
 	}
 
 	clusterList := make([]buildkite.Cluster, len(clusters))
