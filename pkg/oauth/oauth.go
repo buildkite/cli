@@ -78,6 +78,9 @@ var AllScopes = []string{
 	// Portals
 	"read_portals",
 	"write_portals",
+
+	// Billing
+	"read_usages",
 }
 
 // ScopeGroups defines named groups of scopes that can be used with --scopes.
@@ -101,6 +104,7 @@ var ScopeGroups = map[string][]string{
 		"read_suites",
 		"read_teams",
 		"read_test_plan",
+		"read_usages",
 		"read_user",
 	},
 }
