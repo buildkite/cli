@@ -91,7 +91,7 @@ require (
 	github.com/spf13/afero v1.16.1
 	github.com/suessflorian/gqlfetch v0.7.0
 	github.com/xanzy/ssh-agent v0.3.3 // indirect
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/mod v0.42.0 // indirect
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
