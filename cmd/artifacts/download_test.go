@@ -350,3 +350,66 @@ func TestDownloadAllWithNoMatchesDoesNotClaimDownload(t *testing.T) {
 		t.Errorf("artifacts directory was created: %v", err)
 	}
 }
+
+// A build can upload an artifact with any path. Like buildkite-agent, both
+// download modes drop leading ".." and "/" parts so the file stays inside
+// the destination folder.
+func TestDownloadKeepsArtifactPathsInsideDestination(t *testing.T) {
+	// No t.Parallel(): t.Chdir is incompatible with parallel tests.
+	const body = "malicious"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+
+	for _, mode := range []string{"all", "by ID"} {
+		for _, tc := range []struct{ name, path, want string }{
+			{"parent", "../../../.zshrc", ".zshrc"},
+			{"nested parent", "logs/../../escape.txt", "escape.txt"},
+			// The path is filled in below so it points into this test's
+			// temp folder rather than the real filesystem.
+			{"absolute", "", ""},
+		} {
+			t.Run(mode+" "+tc.name, func(t *testing.T) {
+				base := t.TempDir()
+				if tc.path == "" {
+					tc.path = filepath.ToSlash(filepath.Join(base, "home", ".zshrc"))
+					tc.want = strings.TrimPrefix(tc.path, "/")
+				}
+				cwd := filepath.Join(base, "home", "user", "project")
+				if err := os.MkdirAll(cwd, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Chdir(cwd)
+
+				art := buildkite.Artifact{ID: "evil", Path: tc.path, DownloadURL: server.URL}
+				dest := cwd
+				var err error
+				if mode == "all" {
+					dest = filepath.Join(cwd, "artifacts-build-429")
+					listServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						writeArtifactsPage(t, w, []buildkite.Artifact{art}, "")
+					}))
+					t.Cleanup(listServer.Close)
+					_, err = (&DownloadCmd{}).downloadAll(context.Background(), newArtifactsTestFactory(t, listServer.URL), "acme", "monolith", "429")
+				} else {
+					_, err = downloadArtifact(context.Background(), newArtifactsTestFactory(t, server.URL), &art)
+				}
+				if err != nil {
+					t.Fatalf("download error = %v", err)
+				}
+
+				var written []string
+				_ = filepath.WalkDir(base, func(p string, d os.DirEntry, walkErr error) error {
+					if walkErr == nil && !d.IsDir() {
+						written = append(written, p)
+					}
+					return walkErr
+				})
+				if want := []string{filepath.Join(dest, filepath.FromSlash(tc.want))}; !slices.Equal(written, want) {
+					t.Errorf("artifact %q wrote %q, want %q", tc.path, written, want)
+				}
+			})
+		}
+	}
+}

@@ -802,7 +802,7 @@ func TestDebugArtifactDownloadsStreamWithoutLoggingBodies(t *testing.T) {
 			if test.redirect {
 				path = "/redirect"
 			}
-			if err := artifact.DownloadToFile(context.Background(), f.RestAPIClient, server.URL+path, dest); err != nil {
+			if _, err := artifact.DownloadToFile(context.Background(), f.RestAPIClient, server.URL+path, filepath.Dir(dest), filepath.Base(dest)); err != nil {
 				t.Fatal(err)
 			}
 			if !<-streamed {

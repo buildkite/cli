@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -363,5 +364,35 @@ func TestDownloadCmdHelpMentionsArtifactFilters(t *testing.T) {
 		if !strings.Contains(help, want) {
 			t.Errorf("Help() missing %q", want)
 		}
+	}
+}
+
+func TestDownloadKeepsArtifactFilenameInsideBuildDir(t *testing.T) {
+	// No t.Parallel(): t.Chdir is incompatible with parallel tests.
+	var arts []buildkite.Artifact
+	server := newDownloadTestServer(t, "b-uuid-3", &arts, nil, nil)
+	arts = []buildkite.Artifact{{ID: "evil", Filename: "../../../../.zshrc", DownloadURL: server.URL + "/artifact/evil"}}
+
+	base := t.TempDir()
+	cwd := filepath.Join(base, "project")
+	if err := os.MkdirAll(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(cwd)
+
+	bld := &build.Build{Organization: "acme", Pipeline: "monolith", BuildNumber: 429}
+	if _, _, err := download(context.Background(), bld, "", "", newBuildTestFactory(t, server.URL)); err != nil {
+		t.Fatalf("download() error = %v", err)
+	}
+
+	var written []string
+	_ = filepath.WalkDir(base, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr == nil && !d.IsDir() {
+			written = append(written, p)
+		}
+		return walkErr
+	})
+	if want := []string{filepath.Join(cwd, "build-b-uuid-3", "artifact-evil-.zshrc")}; !slices.Equal(written, want) {
+		t.Errorf("download() wrote %q, want %q", written, want)
 	}
 }
