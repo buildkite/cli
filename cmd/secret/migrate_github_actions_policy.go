@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -53,6 +54,13 @@ func validateSecretsPolicy(contents string) (string, error) {
 	}
 	if strings.Contains(policy, "${{") {
 		return "", errors.New("policy must not contain GitHub expression syntax")
+	}
+	// The workflow renders the policy as one comment per "\n"-separated line.
+	// Any other YAML line break would end a comment and inject workflow keys.
+	if strings.ContainsFunc(policy, func(r rune) bool {
+		return r != '\n' && r != '\t' && (unicode.IsControl(r) || r == '\u2028' || r == '\u2029')
+	}) {
+		return "", errors.New("policy must not contain control characters other than tab, or line breaks other than LF")
 	}
 
 	var document yaml.Node
