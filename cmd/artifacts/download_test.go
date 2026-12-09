@@ -373,7 +373,10 @@ func TestDownloadKeepsArtifactPathsInsideDestination(t *testing.T) {
 			t.Run(mode+" "+tc.name, func(t *testing.T) {
 				base := t.TempDir()
 				if tc.path == "" {
-					tc.path = filepath.ToSlash(filepath.Join(base, "home", ".zshrc"))
+					// Drop any drive letter: on Windows "C:" is rejected rather
+					// than kept inside the folder.
+					abs := filepath.Join(base, "home", ".zshrc")
+					tc.path = filepath.ToSlash(strings.TrimPrefix(abs, filepath.VolumeName(abs)))
 					tc.want = strings.TrimPrefix(tc.path, "/")
 				}
 				cwd := filepath.Join(base, "home", "user", "project")
