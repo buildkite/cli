@@ -113,6 +113,7 @@ func TestNewRESTClient_UsesFactoryRefreshAwareHTTPClient(t *testing.T) {
 
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Chdir(t.TempDir())
+	t.Setenv("BUILDKITE_API_TOKEN", "")
 	t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "test-org")
 	t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
 	t.Setenv("BUILDKITE_HOST", strings.TrimPrefix(server.URL, "https://"))
