@@ -71,6 +71,8 @@ func TestConfigureOrganizationEnvironment(t *testing.T) {
 }
 
 func TestGetTokenForOrg(t *testing.T) {
+	t.Setenv("BUILDKITE_API_TOKEN", "")
+
 	t.Run("returns empty string when no token exists", func(t *testing.T) {
 		fs := afero.NewMemMapFs()
 		conf := config.New(fs, nil)
@@ -147,6 +149,8 @@ func TestConfigureWithCredentials(t *testing.T) {
 }
 
 func TestConfigureTokenReuse(t *testing.T) {
+	t.Setenv("BUILDKITE_API_TOKEN", "")
+
 	t.Run("reuses existing token when available", func(t *testing.T) {
 		keyring.MockForTesting()
 
