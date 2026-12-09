@@ -104,6 +104,13 @@ func TestValidateSecretsPolicyRejectsAmbiguousOrUnboundedAuthority(t *testing.T)
 		{"- pipeline_slug: !foo widgets", "custom YAML tags"},
 		{"- build_branch: on", `value "on" must be quoted`},
 		{"- pipeline_slug: ${{ secrets.OTHER }}", "GitHub expression syntax"},
+		// The policy is rendered into workflow comments, where any YAML line
+		// break would end the comment and inject workflow keys.
+		{"- pipeline_slug: \"x\rconcurrency: {group: shared, cancel-in-progress: true}\r#\"", "line breaks"},
+		{"- pipeline_slug: \"x\renv: {BASH_ENV: '$(id)'}\r#\"", "line breaks"},
+		{"- pipeline_slug: \"x\u0085env: {BASH_ENV: '$(id)'}\u0085#\"", "line breaks"},
+		{"- pipeline_slug: \"x\u2028env: {BASH_ENV: '$(id)'}\u2028#\"", "line breaks"},
+		{"- pipeline_slug: \"x\u2029env: {BASH_ENV: '$(id)'}\u2029#\"", "line breaks"},
 	} {
 		_, err := validateSecretsPolicy(test.policy)
 		if err == nil || !strings.Contains(err.Error(), test.want) {
