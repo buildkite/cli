@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -15,7 +16,6 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
 	"github.com/buildkite/cli/v3/internal/config"
-	"github.com/buildkite/cli/v3/internal/graphql"
 	bkIO "github.com/buildkite/cli/v3/internal/io"
 	"github.com/buildkite/cli/v3/internal/pipeline/setup"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
@@ -576,9 +576,11 @@ func getRepositoryURL(f *factory.Factory, repoFlag string) string {
 	return origin.URLs[0]
 }
 
+//go:embed graphql/create_webhook.graphql
+var createWebhookMutation string
+
 func createWebhook(ctx context.Context, f *factory.Factory, pipelineGraphQLID string) error {
 	return bkIO.SpinWhile(f, "Creating webhook", func() error {
-		_, err := graphql.PipelineCreateWebhook(ctx, f.GraphQLClient, pipelineGraphQLID)
-		return err
+		return f.GraphQLClient.Do(ctx, createWebhookMutation, map[string]any{"id": pipelineGraphQLID}, nil)
 	})
 }

@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Khan/genqlient/graphql"
 	"github.com/buildkite/cli/v3/internal/artifact"
 	"github.com/buildkite/cli/v3/internal/config"
 	"github.com/buildkite/cli/v3/pkg/keyring"
@@ -485,7 +484,7 @@ func TestGraphQLSameOriginRedirect(t *testing.T) {
 				t.Fatal(err)
 			}
 			var data struct{ OK bool }
-			err = f.GraphQLClient.MakeRequest(context.Background(), &graphql.Request{Query: query}, &graphql.Response{Data: &data})
+			err = f.GraphQLClient.Do(context.Background(), query, nil, &data)
 			if err != nil || !data.OK {
 				t.Fatalf("expected successful GraphQL response, got data=%+v err=%v", data, err)
 			}

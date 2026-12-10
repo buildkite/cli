@@ -6,7 +6,7 @@ This project is the Buildkite CLI (`bk`)
 - Format: `mise run format`
 - Test: `mise run test`
 - Lint: `mise run lint`
-- Generate: `mise run generate` (required after GraphQL changes)
+- Refresh GraphQL schema: `mise run schema` (needs `BUILDKITE_GRAPHQL_TOKEN`)
 - Run: `go run main.go`
 
 ## Environment

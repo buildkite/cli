@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
 	"github.com/buildkite/cli/v3/internal/config"
+	"github.com/buildkite/cli/v3/internal/graphql"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	buildkite "github.com/buildkite/go-buildkite/v5"
 	git "github.com/go-git/go-git/v5"
@@ -359,5 +361,25 @@ func TestCreateOutputPolicy(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCreateWebhookSendsPipelineCreateWebhookMutation(t *testing.T) {
+	var request map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"data":{"pipelineCreateWebhook":{"pipelineID":"pipeline-graphql-id"}}}`))
+	}))
+	t.Cleanup(server.Close)
+
+	f := &factory.Factory{GraphQLClient: graphql.NewClient(server.URL, server.Client()), Quiet: true}
+	if err := createWebhook(context.Background(), f, "pipeline-graphql-id"); err != nil {
+		t.Fatal(err)
+	}
+	vars, _ := request["variables"].(map[string]any)
+	if request["operationName"] != "PipelineCreateWebhook" || len(vars) != 1 || vars["id"] != "pipeline-graphql-id" {
+		t.Fatalf("request = %v, want PipelineCreateWebhook with id only", request)
 	}
 }
