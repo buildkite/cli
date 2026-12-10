@@ -118,10 +118,11 @@ Examples:
 `
 }
 
-// stdout and stdoutIsTerminal are variables so that tests can capture output.
-// stdout is a function so that it gets the current os.Stdout.
+// stdout, stderr and stdoutIsTerminal are variables so that tests can capture
+// output. They are functions so that they get the current os.Stdout and os.Stderr.
 var (
 	stdout           = func() io.Writer { return os.Stdout }
+	stderr           = func() io.Writer { return os.Stderr }
 	stdoutIsTerminal = func() bool {
 		return isatty.IsTerminal(os.Stdout.Fd()) || isatty.IsCygwinTerminal(os.Stdout.Fd())
 	}
@@ -176,6 +177,10 @@ func resolveEndpoint(endpoint, orgSlug string, isAnalytics bool, baseURL *url.UR
 }
 
 func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
+	if err := c.validateFlags(); err != nil {
+		return err
+	}
+
 	notify := func(attempt int, delay time.Duration) {
 		if !globals.EnableDebug() {
 			return
@@ -222,10 +227,6 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	// Handle GraphQL file queries
 	if c.File != "" {
 		return c.handleGraphQLQuery(context.Background(), f)
-	}
-
-	if err := c.validateFlags(); err != nil {
-		return err
 	}
 
 	var jq *gojq.Code
@@ -387,7 +388,12 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 // validateFlags rejects flag combinations that have no clear meaning.
 func (c *ApiCmd) validateFlags() error {
 	hasFields := len(c.RawFields) > 0 || len(c.Fields) > 0
+	restOnly := hasFields || c.Input != "" || c.Paginate || c.Slurp || c.JQ != "" || c.Include || c.Silent
 	switch {
+	case c.File != "" && restOnly:
+		return fmt.Errorf("--file does not support fields, --input, --paginate, --slurp, --jq, --include or --silent")
+	case c.Slurp && c.Include:
+		return fmt.Errorf("--slurp cannot be used with --include")
 	case c.Data != "" && c.Input != "":
 		return fmt.Errorf("--data and --input cannot be used together")
 	case c.Data != "" && hasFields:
@@ -522,13 +528,27 @@ func runJQ(code *gojq.Code, body []byte) error {
 			if _, werr := stdout().Write(out.Bytes()); werr != nil {
 				return fmt.Errorf("error writing response: %w", werr)
 			}
+			// halt stops with exit code 0. halt_error stops with a non-zero
+			// exit code, which is a failure even when its value is null.
 			var halt *gojq.HaltError
 			if errors.As(err, &halt) {
-				if halt.Value() == nil {
+				if halt.ExitCode() == 0 {
+					// As in jq, halt_error(0) writes its value to stderr.
+					if v := halt.Value(); v != nil {
+						msg, ok := v.(string)
+						if !ok {
+							b, _ := gojq.Marshal(v)
+							msg = string(b) + "\n"
+						}
+						fmt.Fprint(stderr(), msg)
+					}
 					return nil
 				}
 				if msg, ok := halt.Value().(string); ok {
 					return errors.New(strings.TrimSuffix(msg, "\n"))
+				}
+				if halt.Value() == nil {
+					return fmt.Errorf("--jq: halt_error with exit code %d", halt.ExitCode())
 				}
 			}
 			return fmt.Errorf("--jq: %w", err)

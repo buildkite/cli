@@ -697,6 +697,9 @@ func TestApiFlagErrors(t *testing.T) {
 		{[]string{"/x", "--input", "-", "-F", "a=@-"}, "only one of"},
 		{[]string{"/x", "--paginate", "-X", "POST"}, "--paginate only works with GET"},
 		{[]string{"/x", "--jq", ".["}, "invalid --jq expression"},
+		{[]string{"/x", "--paginate", "--slurp", "--include"}, "--slurp cannot be used with --include"},
+		{[]string{"--file", "q.graphql", "--silent"}, "--file does not support"},
+		{[]string{"--file", "q.graphql", "--jq", ".data"}, "--file does not support"},
 	} {
 		if _, err := runAPI(t, tc.args...); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("runAPI(%q) error = %v, want %q", tc.args, err, tc.wantErr)
@@ -988,6 +991,25 @@ func TestApiJQErrors(t *testing.T) {
 	out, err = runAPI(t, "/pipelines/app", "--jq", `"no name\n" | halt_error`)
 	if err == nil || err.Error() != "no name" || out != "" {
 		t.Errorf("halt_error: stdout = %q, error = %v, want the halt message as the error", out, err)
+	}
+
+	out, err = runAPI(t, "/pipelines/app", "--jq", `null | halt_error(1)`)
+	if err == nil || !strings.Contains(err.Error(), "exit code 1") || out != "" {
+		t.Errorf("null halt_error: stdout = %q, error = %v, want a failure", out, err)
+	}
+
+	var errOut strings.Builder
+	oldStderr := stderr
+	stderr = func() io.Writer { return &errOut }
+	out, err = runAPI(t, "/pipelines/app", "--jq", `"done\n" | halt_error(0)`)
+	stderr = oldStderr
+	if err != nil || out != "" || errOut.String() != "done\n" {
+		t.Errorf("halt_error(0): stdout = %q, stderr = %q, error = %v, want the message on stderr and success", out, errOut.String(), err)
+	}
+
+	out, err = runAPI(t, "/pipelines/app", "--jq", `.name, halt, .name`)
+	if err != nil || out != "app\n" {
+		t.Errorf("halt: stdout = %q, error = %v, want the result before halt and success", out, err)
 	}
 }
 
