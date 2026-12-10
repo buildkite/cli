@@ -530,3 +530,30 @@ func TestApiNotModifiedIsSuccess(t *testing.T) {
 		t.Errorf("stdout = %q, want no output", out)
 	}
 }
+
+func TestApiGraphQLFileRetriesRateLimit(t *testing.T) {
+	requests := 0
+	server := setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			w.Header().Set("RateLimit-Reset", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"1"}}}`))
+	})
+	t.Setenv("BUILDKITE_GRAPHQL_ENDPOINT", server.URL+"/graphql")
+
+	queryFile := t.TempDir() + "/query.graphql"
+	if err := os.WriteFile(queryFile, []byte("query Viewer { viewer { id } }"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runAPI(t, "--file", queryFile); err != nil {
+		t.Fatalf("Run() error = %v, want success after retry", err)
+	}
+	if requests != 2 {
+		t.Errorf("requests = %d, want 2", requests)
+	}
+}

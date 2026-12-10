@@ -16,6 +16,7 @@ import (
 	"github.com/Khan/genqlient/graphql"
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
+	httpClient "github.com/buildkite/cli/v3/internal/http"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/buildkite/cli/v3/pkg/cmd/validation"
 	buildkite "github.com/buildkite/go-buildkite/v5"
@@ -153,10 +154,24 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 		fmt.Fprintf(os.Stderr, "WARNING: Rate limit exceeded, retrying in %v @ %q (attempt %d)\n", delay, time.Now().Add(delay).Format(time.RFC3339), attempt)
 	}
 
-	f, err := factory.New(
+	opts := []factory.FactoryOpt{
 		factory.WithDebug(globals.EnableDebug()),
 		factory.WithRESTClientOptions(buildkite.WithRateLimitNotify(notify)),
-	)
+	}
+	// The GraphQL client has no retry of its own, so file queries keep the
+	// rate limit transport. REST requests use the go-buildkite retry only.
+	if c.File != "" {
+		rl := httpClient.NewRateLimitTransport(nil)
+		rl.MaxRetryDelay = 60 * time.Second
+		rl.OnRateLimit = func(attempt int, delay time.Duration) {
+			if globals.EnableDebug() {
+				fmt.Fprintf(os.Stderr, "WARNING: Rate limit exceeded, retrying in %v @ %q (attempt %d)\n", delay, time.Now().Add(delay).Format(time.RFC3339), attempt+1)
+			}
+		}
+		opts = append(opts, factory.WithTransport(rl))
+	}
+
+	f, err := factory.New(opts...)
 	if err != nil {
 		return err
 	}
