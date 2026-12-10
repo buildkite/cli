@@ -557,3 +557,458 @@ func TestApiGraphQLFileRetriesRateLimit(t *testing.T) {
 		t.Errorf("requests = %d, want 2", requests)
 	}
 }
+
+func TestParseFields(t *testing.T) {
+	t.Parallel()
+
+	file := t.TempDir() + "/body.txt"
+	if err := os.WriteFile(file, []byte("from file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := parseFields(
+		[]string{"raw=3", "rawbool=true", "empty[]"},
+		[]string{
+			"num=3", "yes=true", "no=false", "nothing=null", "text=hello", "org=at-{org}",
+			"env[A]=1", "env[B]=two", "tags[]=x", "tags[]=y",
+			"steps[][label]=a", "steps[][key]=k", "steps[][label]=b",
+			"file=@" + file, "stdin=@-",
+		},
+		"acme", strings.NewReader("from stdin"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// encoding/json sorts map keys, so the expected value is in key order.
+	want := `{"empty":[],"env":{"A":1,"B":"two"},"file":"from file\n","no":false,"nothing":null,"num":3,"org":"at-acme","raw":"3","rawbool":"true","stdin":"from stdin","steps":[{"key":"k","label":"a"},{"label":"b"}],"tags":["x","y"],"text":"hello","yes":true}`
+	if string(gotJSON) != want {
+		t.Errorf("parseFields() =\n%s\nwant\n%s", gotJSON, want)
+	}
+}
+
+func TestParseFieldsErrors(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		fields  []string
+		wantErr string
+	}{
+		"missing value":      {[]string{"name"}, "requires a value"},
+		"empty key":          {[]string{"=x"}, "invalid field key"},
+		"unclosed bracket":   {[]string{"a[b=x"}, "invalid field key"},
+		"text after bracket": {[]string{"a[b]c=x"}, "invalid field key"},
+		"object over scalar": {[]string{"a=1", "a[b]=2"}, "conflicts"},
+		"array over object":  {[]string{"a[b]=1", "a[]=2"}, "conflicts"},
+		"scalar over object": {[]string{"a[b]=1", "a=2"}, "conflicts"},
+		"scalar over array":  {[]string{"a[]=1", "a=2"}, "conflicts"},
+		"missing file":       {[]string{"a=@/does/not/exist"}, "reading @/does/not/exist"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := parseFields(nil, tc.fields, "acme", strings.NewReader(""))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("parseFields(%q) error = %v, want %q", tc.fields, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestApiFieldsGoInQueryForGET(t *testing.T) {
+	var gotMethod, gotQuery string
+	var gotBody []byte
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotQuery = r.Method, r.URL.RawQuery
+		gotBody, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`[]`))
+	})
+
+	if _, err := runAPI(t, "/builds?per_page=5", "-X", "get", "-f", "state=running", "-F", "branch[]=main", "-F", "branch[]=dev"); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodGet || len(gotBody) != 0 {
+		t.Errorf("request = %s with body %q, want GET with no body", gotMethod, gotBody)
+	}
+	q, _ := url.ParseQuery(gotQuery)
+	if q.Get("per_page") != "5" || q.Get("state") != "running" || strings.Join(q["branch[]"], ",") != "main,dev" {
+		t.Errorf("query = %q, want per_page, state and two branch[] values", gotQuery)
+	}
+}
+
+func TestApiFieldsGoInJSONBodyAndDefaultToPOST(t *testing.T) {
+	var gotMethod, gotType, gotQuery string
+	var gotBody []byte
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotType, gotQuery = r.Method, r.Header.Get("Content-Type"), r.URL.RawQuery
+		gotBody, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	if _, err := runAPI(t, "/pipelines/app/builds", "-f", "commit=HEAD", "-F", "clean_checkout=true", "-F", "env[N]=3"); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPost || gotType != "application/json" || gotQuery != "" {
+		t.Errorf("request = %s %q query %q, want POST application/json with no query", gotMethod, gotType, gotQuery)
+	}
+	if want := `{"clean_checkout":true,"commit":"HEAD","env":{"N":3}}`; string(gotBody) != want {
+		t.Errorf("body = %s, want %s", gotBody, want)
+	}
+}
+
+func TestApiInputSendsFileWithFieldsInQuery(t *testing.T) {
+	const input = "{\"name\": \"from input\"}\n"
+	file := t.TempDir() + "/input.json"
+	if err := os.WriteFile(file, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotMethod, gotQuery string
+	var gotBody []byte
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotQuery = r.Method, r.URL.RawQuery
+		gotBody, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	if _, err := runAPI(t, "/pipelines", "--input", file, "-f", "dry_run=1"); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPost || gotQuery != "dry_run=1" || string(gotBody) != input {
+		t.Errorf("request = %s ?%s body %q, want POST ?dry_run=1 with the file unchanged", gotMethod, gotQuery, gotBody)
+	}
+}
+
+func TestApiFlagErrors(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("request sent for invalid flags: %s %s", r.Method, r.URL)
+	})
+
+	for _, tc := range []struct {
+		args    []string
+		wantErr string
+	}{
+		{[]string{"/x", "--data", "{}", "--input", "f"}, "cannot be used together"},
+		{[]string{"/x", "--data", "{}", "-f", "a=b"}, "--data cannot be used with fields"},
+		{[]string{"/x", "--slurp"}, "--slurp requires --paginate"},
+		{[]string{"/x", "--paginate", "--slurp", "--jq", "."}, "--slurp cannot be used with --jq"},
+		{[]string{"/x", "--input", "-", "-F", "a=@-"}, "only one of"},
+		{[]string{"/x", "--paginate", "-X", "POST"}, "--paginate only works with GET"},
+		{[]string{"/x", "--jq", ".["}, "invalid --jq expression"},
+	} {
+		if _, err := runAPI(t, tc.args...); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("runAPI(%q) error = %v, want %q", tc.args, err, tc.wantErr)
+		}
+	}
+}
+
+// paginatedServer serves two pages of a list. The first page links to the
+// second with a rel="next" Link header, as the Buildkite API does.
+func paginatedServer(t *testing.T) (requests *[]string) {
+	t.Helper()
+	var paths []string
+	var server *httptest.Server
+	server = setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.RequestURI())
+		if r.URL.Query().Get("page") == "2" {
+			w.Header().Set("Link", `<`+server.URL+r.URL.Path+`?page=1>; rel="first", <`+server.URL+r.URL.Path+`?page=1>; rel="prev"`)
+			_, _ = w.Write([]byte(`[{"n":3}]`))
+			return
+		}
+		w.Header().Set("Link", `<`+server.URL+r.URL.Path+`?page=2>; rel="next", <`+server.URL+r.URL.Path+`?page=2>; rel="last"`)
+		_, _ = w.Write([]byte(`[{"n":1},{"n":2}]`))
+	})
+	return &paths
+}
+
+func TestApiPaginateMergesArrayPages(t *testing.T) {
+	requests := paginatedServer(t)
+
+	out, err := runAPI(t, "/pipelines", "--paginate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `[{"n":1},{"n":2},{"n":3}]`; out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+	if want := "/v2/organizations/test-org/pipelines,/v2/organizations/test-org/pipelines?page=2"; strings.Join(*requests, ",") != want {
+		t.Errorf("requests = %q, want %q", *requests, want)
+	}
+}
+
+func TestApiWithoutPaginateGetsOnePage(t *testing.T) {
+	requests := paginatedServer(t)
+
+	out, err := runAPI(t, "/pipelines")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != `[{"n":1},{"n":2}]` || len(*requests) != 1 {
+		t.Errorf("stdout = %q after %d requests, want only the first page", out, len(*requests))
+	}
+}
+
+func TestApiPaginateSlurp(t *testing.T) {
+	paginatedServer(t)
+
+	out, err := runAPI(t, "/pipelines", "--paginate", "--slurp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `[[{"n":1},{"n":2}],[{"n":3}]]`; out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+}
+
+func TestApiPaginateJQRunsOnEachPage(t *testing.T) {
+	paginatedServer(t)
+
+	out, err := runAPI(t, "/pipelines", "--paginate", "--jq", "length")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "2\n1\n" {
+		t.Errorf("stdout = %q, want one length per page", out)
+	}
+}
+
+func TestApiPaginateRefusesLinkToOtherHost(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("request sent to another host with Authorization %q", r.Header.Get("Authorization"))
+	}))
+	defer other.Close()
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", `<`+other.URL+`/v2/next?page=2>; rel="next"`)
+		_, _ = w.Write([]byte(`[1]`))
+	})
+
+	out, err := runAPI(t, "/pipelines", "--paginate")
+	if err == nil || !strings.Contains(err.Error(), "not on the configured REST API host") {
+		t.Fatalf("Run() error = %v, want host error", err)
+	}
+	if out != "[1]" {
+		t.Errorf("stdout = %q, want the pages fetched before the error", out)
+	}
+}
+
+func TestApiJQ(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"app","id":12345678901234567890,"tags":["a","b"],"meta":{"z":1,"a":2}}`))
+	})
+
+	out, err := runAPI(t, "/pipelines/app", "--jq", ".name, .id, .tags, .meta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Strings are raw, and the large integer keeps all its digits.
+	if want := "app\n12345678901234567890\n[\"a\",\"b\"]\n{\"a\":2,\"z\":1}\n"; out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+}
+
+func TestApiJQRuntimeError(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"app"}`))
+	})
+
+	if _, err := runAPI(t, "/pipelines/app", "--jq", ".name | keys"); err == nil || !strings.Contains(err.Error(), "--jq") {
+		t.Fatalf("Run() error = %v, want jq error", err)
+	}
+}
+
+func TestApiIncludeAndSilent(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("RateLimit-Remaining", "199")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	out, err := runAPI(t, "/v2/user", "--include")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "HTTP/1.1 201 Created\n") || !strings.Contains(out, "\nRatelimit-Remaining: 199\n") || !strings.HasSuffix(out, "\n\n{\"ok\":true}") {
+		t.Errorf("stdout = %q, want status line, headers, blank line, then body", out)
+	}
+
+	out, err = runAPI(t, "/v2/user", "--silent")
+	if err != nil || out != "" {
+		t.Errorf("--silent: stdout = %q, error = %v, want no output", out, err)
+	}
+}
+
+func TestApiOrgPlaceholderInEndpoint(t *testing.T) {
+	var gotPath string
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	if _, err := runAPI(t, "/v2/organizations/{org}/pipelines"); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/v2/organizations/test-org/pipelines" {
+		t.Errorf("path = %q, want {org} replaced", gotPath)
+	}
+}
+
+func TestParseFieldsRejectsMixedObjectArrays(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ raw, typed string }{
+		{"items[][name]=a", "items[][count]=1"},
+		{"tags[]=x", "tags[]=1"},
+	} {
+		_, err := parseFields([]string{tc.raw}, []string{tc.typed}, "acme", strings.NewReader(""))
+		if err == nil || !strings.Contains(err.Error(), "use only -f or only -F") {
+			t.Errorf("parseFields(%q, %q) error = %v, want mixed flag error", tc.raw, tc.typed, err)
+		}
+	}
+}
+
+func TestAddQuery(t *testing.T) {
+	t.Parallel()
+
+	got, err := addQuery("v2/builds?a=1;b=2&x=%2F", map[string]any{
+		"state":     "running",
+		"meta_data": map[string]any{"release": int64(1)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The existing query is kept as written, and the fields are added after it.
+	if want := "v2/builds?a=1;b=2&x=%2F&meta_data%5Brelease%5D=1&state=running"; got != want {
+		t.Errorf("addQuery() = %q, want %q", got, want)
+	}
+
+	if got, _ := addQuery("v2/builds?a=1", map[string]any{"empty": []any{}}); got != "v2/builds?a=1" {
+		t.Errorf("addQuery() with only an empty array = %q, want the query unchanged", got)
+	}
+
+	if _, err := addQuery("v2/builds", map[string]any{"a": map[string]any{"b": []any{"c"}}}); err == nil {
+		t.Error("addQuery() with two levels of nesting succeeded, want error")
+	}
+}
+
+func TestNextLink(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		headers []string
+		want    string
+	}{
+		"next first":         {[]string{`<https://a/x?page=2>; rel="next", <https://a/x?page=9>; rel="last"`}, "https://a/x?page=2"},
+		"next last":          {[]string{`<https://a/x?page=1>; rel="prev", <https://a/x?page=3>; rel="next"`}, "https://a/x?page=3"},
+		"comma in URL":       {[]string{`<https://a/x?branch=main,dev&page=2>; rel="next"`}, "https://a/x?branch=main,dev&page=2"},
+		"unquoted rel":       {[]string{`<https://a/x?page=2>; rel=next`}, "https://a/x?page=2"},
+		"rel list":           {[]string{`<https://a/x?page=2>; rel="next last"`}, "https://a/x?page=2"},
+		"second header line": {[]string{`<https://a/x?page=1>; rel="prev"`, `<https://a/x?page=3>; rel="next"`}, "https://a/x?page=3"},
+		"no next":            {[]string{`<https://a/x?page=1>; rel="prev", <https://a/x?page=1>; rel="first"`}, ""},
+		"no header":          {nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := nextLink(tc.headers); got != tc.want {
+				t.Errorf("nextLink(%q) = %q, want %q", tc.headers, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestApiPaginateStopsOnLinkCycle(t *testing.T) {
+	requests := 0
+	var server *httptest.Server
+	server = setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests > 5 {
+			t.Error("pagination did not stop")
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		next := "2"
+		if r.URL.Query().Get("page") == "2" {
+			next = "1"
+		}
+		w.Header().Set("Link", `<`+server.URL+r.URL.Path+`?page=`+next+`>; rel="next"`)
+		_, _ = w.Write([]byte(`[` + next + `]`))
+	})
+
+	out, err := runAPI(t, "/pipelines?page=1", "--paginate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || out != "[2,1]" {
+		t.Errorf("stdout = %q after %d requests, want [2,1] after 2", out, requests)
+	}
+}
+
+func TestApiIncludeWithPaginateKeepsHeadersWithEachPage(t *testing.T) {
+	paginatedServer(t)
+
+	out, err := runAPI(t, "/pipelines", "--paginate", "--include")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := strings.Index(out, `[{"n":1},{"n":2}]`)
+	second := strings.LastIndex(out, "HTTP/1.1 200 OK")
+	if strings.Count(out, "HTTP/1.1 200 OK") != 2 || first < 0 || second < first || !strings.HasSuffix(out, `[{"n":3}]`) {
+		t.Errorf("stdout = %q, want each page body after its own headers", out)
+	}
+}
+
+func TestApiIncludeAndSilentOnHTTPError(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"Not Found"}`))
+	})
+
+	out, err := runAPI(t, "/pipelines/x", "--include")
+	if err == nil || !strings.HasPrefix(out, "HTTP/1.1 404 Not Found\n") || !strings.HasSuffix(out, "\n\n{\"message\":\"Not Found\"}") {
+		t.Errorf("--include: stdout = %q, error = %v, want headers then error body, and an error", out, err)
+	}
+
+	out, err = runAPI(t, "/pipelines/x", "--silent")
+	if err == nil || out != "" {
+		t.Errorf("--silent: stdout = %q, error = %v, want no output and an error", out, err)
+	}
+}
+
+func TestApiJQErrors(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"app"}`))
+	})
+
+	out, err := runAPI(t, "/pipelines/app", "--jq", `.name, error("boom")`)
+	if err == nil || !strings.Contains(err.Error(), "boom") || out != "app\n" {
+		t.Errorf("error(): stdout = %q, error = %v, want the result before the error, then the error", out, err)
+	}
+
+	out, err = runAPI(t, "/pipelines/app", "--jq", `"no name\n" | halt_error`)
+	if err == nil || err.Error() != "no name" || out != "" {
+		t.Errorf("halt_error: stdout = %q, error = %v, want the halt message as the error", out, err)
+	}
+}
+
+func TestApiPaginateStopsOnRelativeLinkCycle(t *testing.T) {
+	requests := 0
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests > 5 {
+			t.Error("pagination did not stop")
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Link", `<`+r.URL.Path+`?page=1>; rel="next"`)
+		_, _ = w.Write([]byte(`[1]`))
+	})
+
+	out, err := runAPI(t, "/pipelines?page=1", "--paginate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 1 || out != "[1]" {
+		t.Errorf("stdout = %q after %d requests, want [1] after 1", out, requests)
+	}
+}
