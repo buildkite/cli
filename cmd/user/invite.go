@@ -43,12 +43,12 @@ func (c *InviteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 	ctx := context.Background()
 
-	orgID, err := graphql.GetOrganizationID(ctx, f.GraphQLClient, f.Config.OrganizationSlug())
+	org, _, err := f.RestAPIClient.Organizations.Get(ctx, f.Config.OrganizationSlug())
 	if err != nil {
-		return err
+		return fmt.Errorf("error fetching organization (requires read_organizations): %w", err)
 	}
 
-	return createInvite(ctx, f, orgID.Organization.GetId(), c.Emails...)
+	return createInvite(ctx, f, org.GraphQLID, c.Emails...)
 }
 
 func createInvite(ctx context.Context, f *factory.Factory, orgID string, emails ...string) error {

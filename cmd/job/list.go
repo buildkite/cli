@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Khan/genqlient/graphql"
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
 	bkGraphQL "github.com/buildkite/cli/v3/internal/graphql"
@@ -249,9 +248,13 @@ func fetchJobList(ctx context.Context, f *factory.Factory, org string, opts jobL
 
 		var queueIDs []string
 		if opts.queue != "" {
-			queueIDs, err = lookupQueueIDs(ctx, f, resolvedPipeline.Org, opts.queue)
+			queues, err := lookupQueues(ctx, f.RestAPIClient, resolvedPipeline.Org, opts.queue)
 			if err != nil {
 				return nil, nil, nil, err
+			}
+			// REST jobs carry the queue's UUID in cluster_queue_id.
+			for _, q := range queues {
+				queueIDs = append(queueIDs, q.ID)
 			}
 		}
 
@@ -475,9 +478,15 @@ func listJobsWithPagination(ctx context.Context, f *factory.Factory, org string,
 }
 
 func fetchJobsWithQueueFilter(ctx context.Context, f *factory.Factory, org string, opts jobListOptions) ([]buildkite.Job, error) {
-	queueIDs, err := lookupQueueIDs(ctx, f, org, opts.queue)
+	queues, err := lookupQueues(ctx, f.RestAPIClient, org, opts.queue)
 	if err != nil {
 		return nil, err
+	}
+
+	// The GraphQL jobs query filters by the queue's GraphQL ID.
+	var queueIDs []string
+	for _, q := range queues {
+		queueIDs = append(queueIDs, q.GraphQLID)
 	}
 
 	if len(queueIDs) == 0 {
@@ -491,59 +500,44 @@ func fetchJobsWithQueueFilter(ctx context.Context, f *factory.Factory, org strin
 
 const maxConcurrentRequests = 10 // Balance between performance and API rate limits
 
-type ClusterInfo struct {
-	ID   string
-	Name string
-}
-
-func lookupQueueIDs(ctx context.Context, f *factory.Factory, org, queueName string) ([]string, error) {
-	clusters, err := fetchAllClusters(ctx, f.GraphQLClient, org)
+// lookupQueues returns the cluster queues in org whose key matches queueName,
+// ignoring case. Queue names are not unique across clusters.
+func lookupQueues(ctx context.Context, client *buildkite.Client, org, queueName string) ([]buildkite.ClusterQueue, error) {
+	clusters, err := fetchAllClusters(ctx, client, org)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch clusters: %w", err)
+		return nil, fmt.Errorf("failed to fetch clusters (requires read_clusters): %w", err)
 	}
 
 	if len(clusters) == 0 {
-		return []string{}, nil
+		return nil, nil
 	}
 
-	return fetchQueuesFromClusters(ctx, f.GraphQLClient, clusters, queueName)
+	queues, err := fetchQueuesFromClusters(ctx, client, org, clusters, queueName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch cluster queues (requires read_clusters): %w", err)
+	}
+	return queues, nil
 }
 
-func fetchAllClusters(ctx context.Context, client graphql.Client, org string) ([]ClusterInfo, error) {
-	var allClusters []ClusterInfo
-	var cursor *string
+func fetchAllClusters(ctx context.Context, client *buildkite.Client, org string) ([]buildkite.Cluster, error) {
+	var allClusters []buildkite.Cluster
+	opts := buildkite.ClustersListOptions{ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}
 
 	for {
-		resp, err := bkGraphQL.FindClusters(ctx, client, org, cursor)
+		clusters, resp, err := client.Clusters.List(ctx, org, &opts)
 		if err != nil {
 			return nil, err
 		}
-
-		if resp.Organization == nil || resp.Organization.Clusters == nil {
-			break
+		allClusters = append(allClusters, clusters...)
+		if resp.NextPage == 0 {
+			return allClusters, nil
 		}
-
-		for _, edge := range resp.Organization.Clusters.Edges {
-			if edge.Node != nil {
-				allClusters = append(allClusters, ClusterInfo{
-					ID:   edge.Node.Id,
-					Name: edge.Node.Name,
-				})
-			}
-		}
-
-		if resp.Organization.Clusters.PageInfo != nil && resp.Organization.Clusters.PageInfo.HasNextPage {
-			cursor = resp.Organization.Clusters.PageInfo.EndCursor
-		} else {
-			break
-		}
+		opts.Page = resp.NextPage
 	}
-
-	return allClusters, nil
 }
 
-func fetchQueuesFromClusters(ctx context.Context, client graphql.Client, clusters []ClusterInfo, queueName string) ([]string, error) {
-	resultChan := make(chan []string, len(clusters))
+func fetchQueuesFromClusters(ctx context.Context, client *buildkite.Client, org string, clusters []buildkite.Cluster, queueName string) ([]buildkite.ClusterQueue, error) {
+	resultChan := make(chan []buildkite.ClusterQueue, len(clusters))
 	errorChan := make(chan error, len(clusters))
 	semaphore := make(chan struct{}, maxConcurrentRequests)
 
@@ -551,29 +545,29 @@ func fetchQueuesFromClusters(ctx context.Context, client graphql.Client, cluster
 
 	for _, cluster := range clusters {
 		wg.Add(1)
-		go func(c ClusterInfo) {
+		go func(c buildkite.Cluster) {
 			defer wg.Done()
 
 			semaphore <- struct{}{}
 			defer func() { <-semaphore }()
-			queueIDs, err := fetchQueuesForCluster(ctx, client, c.ID, queueName)
+			queues, err := fetchQueuesForCluster(ctx, client, org, c.ID, queueName)
 			if err != nil {
 				errorChan <- fmt.Errorf("cluster %s: %w", c.Name, err)
 				return
 			}
 
-			resultChan <- queueIDs
+			resultChan <- queues
 		}(cluster)
 	}
 
-	var allQueueIDs []string
+	var allQueues []buildkite.ClusterQueue
 	var results int
 	expectedResults := len(clusters)
 
 	for results < expectedResults {
 		select {
-		case queueIDs := <-resultChan:
-			allQueueIDs = append(allQueueIDs, queueIDs...)
+		case queues := <-resultChan:
+			allQueues = append(allQueues, queues...)
 			results++
 
 		case err := <-errorChan:
@@ -584,43 +578,28 @@ func fetchQueuesFromClusters(ctx context.Context, client graphql.Client, cluster
 		}
 	}
 
-	return allQueueIDs, nil
+	return allQueues, nil
 }
 
-func fetchQueuesForCluster(ctx context.Context, client graphql.Client, clusterID, queueName string) ([]string, error) {
-	var matchingQueueIDs []string
-	var cursor *string
-	targetLower := strings.ToLower(queueName)
+func fetchQueuesForCluster(ctx context.Context, client *buildkite.Client, org, clusterID, queueName string) ([]buildkite.ClusterQueue, error) {
+	var matching []buildkite.ClusterQueue
+	opts := buildkite.ClusterQueuesListOptions{ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}
 
 	for {
-		resp, err := bkGraphQL.FindQueuesForCluster(ctx, client, clusterID, cursor)
+		queues, resp, err := client.ClusterQueues.List(ctx, org, clusterID, &opts)
 		if err != nil {
 			return nil, err
 		}
-
-		if resp.Node == nil {
-			break
-		}
-
-		cluster, ok := (*resp.Node).(*bkGraphQL.FindQueuesForClusterNodeCluster)
-		if !ok || cluster == nil || cluster.Queues == nil {
-			break
-		}
-
-		for _, edge := range cluster.Queues.Edges {
-			if edge.Node != nil && strings.ToLower(edge.Node.Key) == targetLower {
-				matchingQueueIDs = append(matchingQueueIDs, edge.Node.Id)
+		for _, q := range queues {
+			if strings.EqualFold(q.Key, queueName) {
+				matching = append(matching, q)
 			}
 		}
-
-		if cluster.Queues.PageInfo != nil && cluster.Queues.PageInfo.HasNextPage {
-			cursor = cluster.Queues.PageInfo.EndCursor
-		} else {
-			break
+		if resp.NextPage == 0 {
+			return matching, nil
 		}
+		opts.Page = resp.NextPage
 	}
-
-	return matchingQueueIDs, nil
 }
 
 func listJobsByClusterQueue(ctx context.Context, f *factory.Factory, org string, queueIDs []string, filter queueJobFilter, cursor *string) ([]buildkite.Job, *string, bool, error) {

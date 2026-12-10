@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 
-	"github.com/buildkite/cli/v3/internal/graphql"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	buildkite "github.com/buildkite/go-buildkite/v5"
 )
@@ -50,17 +49,4 @@ func GetQueues(ctx context.Context, f *factory.Factory, orgSlug string, clusterI
 	}
 
 	return queuesResponse, nil
-}
-
-func GetQueueAgentCount(ctx context.Context, f *factory.Factory, orgSlug string, queues ...buildkite.ClusterQueue) (int, error) {
-	queueIDs := []string{}
-	for _, q := range queues {
-		queueIDs = append(queueIDs, q.ID)
-	}
-	agent, err := graphql.GetClusterQueueAgent(ctx, f.GraphQLClient, orgSlug, queueIDs)
-	if err != nil {
-		return 0, err
-	}
-
-	return len(agent.Organization.Agents.Edges), nil
 }
