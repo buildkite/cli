@@ -532,10 +532,11 @@ func TestApiNotModifiedIsSuccess(t *testing.T) {
 }
 
 func TestApiGraphQLFileRetriesRateLimit(t *testing.T) {
-	requests := 0
+	var bodies []string
 	server := setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if requests == 1 {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		if len(bodies) == 1 {
 			w.Header().Set("RateLimit-Reset", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
@@ -553,8 +554,8 @@ func TestApiGraphQLFileRetriesRateLimit(t *testing.T) {
 	if _, err := runAPI(t, "--file", queryFile); err != nil {
 		t.Fatalf("Run() error = %v, want success after retry", err)
 	}
-	if requests != 2 {
-		t.Errorf("requests = %d, want 2", requests)
+	if len(bodies) != 2 || bodies[0] == "" || bodies[1] != bodies[0] {
+		t.Errorf("request bodies = %q, want the same query twice", bodies)
 	}
 }
 
@@ -698,8 +699,13 @@ func TestApiFlagErrors(t *testing.T) {
 		{[]string{"/x", "--paginate", "-X", "POST"}, "--paginate only works with GET"},
 		{[]string{"/x", "--jq", ".["}, "invalid --jq expression"},
 		{[]string{"/x", "--paginate", "--slurp", "--include"}, "--slurp cannot be used with --include"},
-		{[]string{"--file", "q.graphql", "--silent"}, "--file does not support"},
-		{[]string{"--file", "q.graphql", "--jq", ".data"}, "--file does not support"},
+		{[]string{"graphql", "-X", "GET", "-f", "query={x}"}, "GraphQL requests always use POST"},
+		{[]string{"graphql", "--analytics", "-f", "query={x}"}, "--analytics cannot be used with GraphQL"},
+		{[]string{"graphql", "--input", "q.json", "-f", "a=b"}, "--input sends the whole GraphQL request"},
+		{[]string{"graphql", "--data", "{}", "-f", "a=b"}, "--data sends the whole GraphQL request"},
+		{[]string{"graphql", "--paginate", "--data", "{}"}, "--paginate needs the GraphQL query in fields"},
+		{[]string{"/pipelines", "--file", "q.graphql"}, "cannot be used with the endpoint"},
+		{[]string{"--file", "q.graphql", "--data", "{}"}, "--file cannot be used with --data or --input"},
 	} {
 		if _, err := runAPI(t, tc.args...); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Errorf("runAPI(%q) error = %v, want %q", tc.args, err, tc.wantErr)
@@ -1032,5 +1038,293 @@ func TestApiPaginateStopsOnRelativeLinkCycle(t *testing.T) {
 	}
 	if requests != 1 || out != "[1]" {
 		t.Errorf("stdout = %q after %d requests, want [1] after 1", out, requests)
+	}
+}
+
+// graphQLServer serves GraphQL requests with handler and records each
+// request body.
+func graphQLServer(t *testing.T, handler func(w http.ResponseWriter, body []byte)) (bodies *[]string) {
+	t.Helper()
+	var got []string
+	server := setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/graphql" {
+			t.Errorf("request = %s %s, want POST /graphql", r.Method, r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		got = append(got, string(body))
+		handler(w, body)
+	})
+	t.Setenv("BUILDKITE_GRAPHQL_ENDPOINT", server.URL+"/graphql")
+	return &got
+}
+
+func TestApiGraphQLQueryAndVariables(t *testing.T) {
+	// Key order and the large integer show that the body is not re-encoded.
+	const response = `{"data":{"zeta":1,"pipeline":{"id":12345678901234567890}}}`
+	bodies := graphQLServer(t, func(w http.ResponseWriter, body []byte) {
+		_, _ = w.Write([]byte(response))
+	})
+
+	const query = `query($slug: ID!, $first: Int) { pipeline(slug: $slug) { id } }`
+	out, err := runAPI(t, "graphql", "-f", "query="+query, "-F", "slug={org}/app", "-F", "first=5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != response {
+		t.Errorf("stdout = %q, want %q", out, response)
+	}
+	want := `{"query":"query($slug: ID!, $first: Int) { pipeline(slug: $slug) { id } }","variables":{"first":5,"slug":"test-org/app"}}`
+	if len(*bodies) != 1 || (*bodies)[0] != want {
+		t.Errorf("request bodies = %q, want %q", *bodies, want)
+	}
+}
+
+func TestApiGraphQLFileIsQueryField(t *testing.T) {
+	bodies := graphQLServer(t, func(w http.ResponseWriter, body []byte) {
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	})
+	file := t.TempDir() + "/q.graphql"
+	if err := os.WriteFile(file, []byte("{ viewer { id } }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// An unnamed query is sent as written.
+	if _, err := runAPI(t, "--file", file, "-F", "n=1"); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"query":"{ viewer { id } }\n","variables":{"n":1}}`; len(*bodies) != 1 || (*bodies)[0] != want {
+		t.Errorf("request bodies = %q, want %q", *bodies, want)
+	}
+
+	if _, err := runAPI(t, "--file", file, "-f", "query={ x }"); err == nil || !strings.Contains(err.Error(), "--file and a query field") {
+		t.Errorf("--file with query field: error = %v, want conflict", err)
+	}
+}
+
+func TestApiGraphQLNeedsQuery(t *testing.T) {
+	graphQLServer(t, func(w http.ResponseWriter, body []byte) {
+		t.Error("request sent without a query")
+	})
+
+	if _, err := runAPI(t, "graphql", "-f", "slug=x"); err == nil || !strings.Contains(err.Error(), "need a query") {
+		t.Fatalf("Run() error = %v, want missing query error", err)
+	}
+}
+
+func TestApiGraphQLDataIsSentUnchanged(t *testing.T) {
+	const request = `{"query": "{ viewer { id } }", "operationName": null}`
+	bodies := graphQLServer(t, func(w http.ResponseWriter, body []byte) {
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	})
+
+	if _, err := runAPI(t, "graphql", "--data", request); err != nil {
+		t.Fatal(err)
+	}
+	if len(*bodies) != 1 || (*bodies)[0] != request {
+		t.Errorf("request bodies = %q, want %q", *bodies, request)
+	}
+}
+
+func TestApiGraphQLErrors(t *testing.T) {
+	const body = `{"data":{"pipeline":null},"errors":[{"message":"Pipeline not found"},{"message":"second"}]}`
+	graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		_, _ = w.Write([]byte(body))
+	})
+
+	out, err := runAPI(t, "graphql", "-f", "query={ pipeline(slug: \"x\") { id } }", "--jq", ".data")
+	if err == nil || !strings.HasPrefix(err.Error(), "GraphQL error: Pipeline not found (and 1 more) (POST ") {
+		t.Errorf("error = %v, want GraphQL error summary", err)
+	}
+	// The whole response is written, data included, even with --jq.
+	if out != body {
+		t.Errorf("stdout = %q, want the full response", out)
+	}
+}
+
+func TestApiGraphQLHTTPError(t *testing.T) {
+	const body = `{"errors":[{"message":"Authentication required"}]}`
+	graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(body))
+	})
+
+	out, err := runAPI(t, "graphql", "-f", "query={ viewer { id } }")
+	if err == nil || !strings.HasPrefix(err.Error(), "HTTP 401 Unauthorized: Authentication required (POST ") {
+		t.Errorf("error = %v, want HTTP 401 summary", err)
+	}
+	if out != body {
+		t.Errorf("stdout = %q, want the error body", out)
+	}
+}
+
+const paginatedQuery = `query($endCursor: String) { pipelines(first: 2, after: $endCursor) { pageInfo { hasNextPage endCursor } edges { node { slug } } } }`
+
+// pagedGraphQL answers the first request with a page that has a next cursor
+// and the request for that cursor with the last page.
+func pagedGraphQL(t *testing.T) (bodies *[]string) {
+	t.Helper()
+	return graphQLServer(t, func(w http.ResponseWriter, body []byte) {
+		var req struct {
+			Variables map[string]any `json:"variables"`
+		}
+		_ = json.Unmarshal(body, &req)
+		if req.Variables["endCursor"] == "c1" {
+			_, _ = w.Write([]byte(`{"data":{"pipelines":{"pageInfo":{"hasNextPage":false,"endCursor":"c2"},"edges":[{"node":{"slug":"c"}}]}}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"pipelines":{"pageInfo":{"hasNextPage":true,"endCursor":"c1"},"edges":[{"node":{"slug":"a"}},{"node":{"slug":"b"}}]}}}`))
+	})
+}
+
+func TestApiGraphQLPaginate(t *testing.T) {
+	bodies := pagedGraphQL(t)
+
+	out, err := runAPI(t, "graphql", "--paginate", "-f", "query="+paginatedQuery, "--jq", ".data.pipelines.edges[].node.slug")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "a\nb\nc\n" {
+		t.Errorf("stdout = %q, want the slugs from both pages", out)
+	}
+	if len(*bodies) != 2 || strings.Contains((*bodies)[0], "endCursor\":") || !strings.Contains((*bodies)[1], `"variables":{"endCursor":"c1"}`) {
+		t.Errorf("request bodies = %q, want no cursor, then endCursor c1", *bodies)
+	}
+}
+
+func TestApiGraphQLPaginateSlurp(t *testing.T) {
+	pagedGraphQL(t)
+
+	out, err := runAPI(t, "graphql", "--paginate", "--slurp", "-f", "query="+paginatedQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pages []json.RawMessage
+	if err := json.Unmarshal([]byte(out), &pages); err != nil || len(pages) != 2 {
+		t.Errorf("stdout = %q, want an array of the 2 pages", out)
+	}
+}
+
+func TestApiGraphQLPaginateErrors(t *testing.T) {
+	graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		_, _ = w.Write([]byte(`{"data":{"viewer":{"id":"1"}}}`))
+	})
+
+	for _, query := range []string{"{ viewer { id } }", "query($endCursorX: String) { viewer { id } }"} {
+		if _, err := runAPI(t, "graphql", "--paginate", "-f", "query="+query); err == nil || !strings.Contains(err.Error(), "declare $endCursor") {
+			t.Errorf("query %q: error = %v, want missing $endCursor error", query, err)
+		}
+	}
+
+	out, err := runAPI(t, "graphql", "--paginate", "-f", "query=query($endCursor: String) { viewer { id } }")
+	if err == nil || !strings.Contains(err.Error(), "found no pageInfo") || out != `{"data":{"viewer":{"id":"1"}}}` {
+		t.Errorf("response without pageInfo: stdout = %q, error = %v, want the page and an error", out, err)
+	}
+}
+
+func TestApiGraphQLPaginateStopsOnRepeatedCursor(t *testing.T) {
+	var bodies *[]string
+	bodies = graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		if len(*bodies) > 5 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"p":{"pageInfo":{"hasNextPage":true,"endCursor":"same"}}}}`))
+	})
+
+	out, err := runAPI(t, "graphql", "--paginate", "-f", "query="+paginatedQuery, "--jq", ".data.p.pageInfo.endCursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second response repeats the first, so it is not written.
+	if len(*bodies) != 2 || out != "same\n" {
+		t.Errorf("stdout = %q after %d requests, want one page after 2", out, len(*bodies))
+	}
+
+	// With --include, the repeated page's headers are not written either.
+	*bodies = nil
+	out, err = runAPI(t, "graphql", "--paginate", "--include", "-f", "query="+paginatedQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out, "HTTP/1.1 200 OK") != 1 || !strings.HasSuffix(out, `"endCursor":"same"}}}}`) {
+		t.Errorf("stdout = %q, want one header block and one page", out)
+	}
+}
+
+func TestFindPageInfo(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		body           string
+		hasNext, found bool
+		cursor         string
+	}{
+		"first in document order": {`{"data":{"a":[{"x":1},{"pageInfo":{"hasNextPage":true,"endCursor":"first"}}],"b":{"pageInfo":{"hasNextPage":false,"endCursor":"second"}}}}`, true, true, "first"},
+		"first of two siblings":   {`{"data":{"a":{"pageInfo":{"hasNextPage":true,"endCursor":"first"}},"b":{"pageInfo":{"hasNextPage":false,"endCursor":"second"}}}}`, true, true, "first"},
+		"last page":               {`{"data":{"p":{"pageInfo":{"hasNextPage":false,"endCursor":"x"}}}}`, false, true, "x"},
+		"missing":                 {`{"data":{"p":{"edges":[]}}}`, false, false, ""},
+		"not JSON":                {`not json`, false, false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hasNext, cursor, found := findPageInfo([]byte(tc.body))
+			if hasNext != tc.hasNext || cursor != tc.cursor || found != tc.found {
+				t.Errorf("findPageInfo() = %v, %q, %v, want %v, %q, %v", hasNext, cursor, found, tc.hasNext, tc.cursor, tc.found)
+			}
+		})
+	}
+}
+
+func TestApiGraphQLOperationName(t *testing.T) {
+	bodies := graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	})
+	const doc = "query First { viewer { id } }\nquery Second { viewer { id } }\n"
+	file := t.TempDir() + "/q.graphql"
+	if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// --file with several operations runs the first one, as it did before.
+	if _, err := runAPI(t, "--file", file); err != nil {
+		t.Fatal(err)
+	}
+	// An operationName field picks another one and is not a variable.
+	if _, err := runAPI(t, "graphql", "-F", "query=@"+file, "-f", "operationName=Second"); err != nil {
+		t.Fatal(err)
+	}
+	// One operation needs no name.
+	if _, err := runAPI(t, "graphql", "-f", "query={ viewer { id } }"); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []map[string]any
+	for _, b := range *bodies {
+		var req map[string]any
+		_ = json.Unmarshal([]byte(b), &req)
+		got = append(got, req)
+	}
+	if len(got) != 3 || got[0]["operationName"] != "First" || got[1]["operationName"] != "Second" || got[1]["variables"] != nil {
+		t.Errorf("request bodies = %q, want First, then Second with no variables", *bodies)
+	}
+	if _, ok := got[2]["operationName"]; ok {
+		t.Errorf("single operation request = %q, want no operationName", (*bodies)[2])
+	}
+}
+
+func TestApiGraphQLPaginateReportsErrorsOnRepeatedCursor(t *testing.T) {
+	const second = `{"data":{"p":{"pageInfo":{"hasNextPage":true,"endCursor":"same"}}},"errors":[{"message":"partial failure"}]}`
+	var bodies *[]string
+	bodies = graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		if len(*bodies) > 1 {
+			_, _ = w.Write([]byte(second))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"p":{"pageInfo":{"hasNextPage":true,"endCursor":"same"}}}}`))
+	})
+
+	out, err := runAPI(t, "graphql", "--paginate", "-f", "query="+paginatedQuery)
+	if err == nil || !strings.Contains(err.Error(), "partial failure") || !strings.HasSuffix(out, second) {
+		t.Errorf("stdout = %q, error = %v, want the error response and a failure", out, err)
 	}
 }
