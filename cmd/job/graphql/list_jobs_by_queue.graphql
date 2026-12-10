@@ -1,0 +1,37 @@
+query ListJobsByQueue(
+  $org: ID!, $clusterQueue: [ID!], $state: [JobStates!],
+  $createdAtFrom: DateTime, $createdAtTo: DateTime,
+  $first: Int, $after: String
+) {
+  organization(slug: $org) {
+    jobs(clusterQueue: $clusterQueue, state: $state, createdAtFrom: $createdAtFrom, createdAtTo: $createdAtTo, first: $first, after: $after) {
+      edges {
+        node {
+          __typename
+          ... on JobTypeCommand {
+            id
+            uuid
+            command
+            state
+            exitStatus
+            url
+            startedAt
+            finishedAt
+            createdAt
+            agent {
+              id
+              uuid
+              name
+              hostname
+              metaData
+            }
+          }
+        }
+      }
+      pageInfo {
+        endCursor
+        hasNextPage
+      }
+    }
+  }
+}

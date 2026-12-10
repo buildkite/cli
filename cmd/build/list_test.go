@@ -2,11 +2,18 @@ package build
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/buildkite/cli/v3/internal/graphql"
+	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/buildkite/cli/v3/pkg/output"
 	buildkite "github.com/buildkite/go-buildkite/v5"
 	"github.com/goccy/go-yaml"
@@ -206,5 +213,32 @@ func TestFilterBuilds(t *testing.T) {
 
 	if len(filtered) != 1 {
 		t.Errorf("Expected 1 build with 'Fast', got %d", len(filtered))
+	}
+}
+
+func TestResolveCreatorEmailToUserID(t *testing.T) {
+	var request map[string]any
+	userID := base64.StdEncoding.EncodeToString([]byte("User---0190046e-e199-453b-a302-a21a4d649d31"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"data":{"organization":{"members":{"edges":[{"node":{"user":{"id":"` + userID + `"}}}]}}}}`))
+	}))
+	t.Cleanup(server.Close)
+
+	f := &factory.Factory{GraphQLClient: graphql.NewClient(server.URL, server.Client())}
+	got, err := resolveCreatorEmailToUserID(context.Background(), f, "test-org", "a@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "0190046e-e199-453b-a302-a21a4d649d31" {
+		t.Fatalf("user ID = %q, want the decoded UUID", got)
+	}
+	if request["operationName"] != "FindUserByEmail" {
+		t.Fatalf("operationName = %v, want FindUserByEmail", request["operationName"])
+	}
+	if vars := fmt.Sprint(request["variables"]); vars != "map[email:a@example.com organization:test-org]" {
+		t.Fatalf("variables = %s", vars)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Khan/genqlient/graphql"
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/config"
 	bkGraphQL "github.com/buildkite/cli/v3/internal/graphql"
@@ -559,18 +558,18 @@ func TestGraphQLStatesFor(t *testing.T) {
 	tests := []struct {
 		name      string
 		states    []string
-		want      []bkGraphQL.JobStates
+		want      []string
 		wantExact bool
 	}{
 		{name: "empty", states: nil, want: nil, wantExact: true},
-		{name: "running", states: []string{"running"}, want: []bkGraphQL.JobStates{"RUNNING"}, wantExact: true},
-		{name: "mixed case", states: []string{"ScHeDuLeD"}, want: []bkGraphQL.JobStates{"SCHEDULED"}, wantExact: true},
-		{name: "distinct states are not collapsed", states: []string{"assigned", "accepted"}, want: []bkGraphQL.JobStates{"ASSIGNED", "ACCEPTED"}, wantExact: true},
-		{name: "states with no generated constant still map", states: []string{"platform_limited"}, want: []bkGraphQL.JobStates{"PLATFORM_LIMITED"}, wantExact: true},
-		{name: "passed narrows to finished", states: []string{"passed"}, want: []bkGraphQL.JobStates{"FINISHED"}, wantExact: false},
-		{name: "failed narrows to finished", states: []string{"failed"}, want: []bkGraphQL.JobStates{"FINISHED"}, wantExact: false},
-		{name: "passed and failed dedupe", states: []string{"passed", "failed"}, want: []bkGraphQL.JobStates{"FINISHED"}, wantExact: false},
-		{name: "one inexact state taints the set", states: []string{"running", "passed"}, want: []bkGraphQL.JobStates{"RUNNING", "FINISHED"}, wantExact: false},
+		{name: "running", states: []string{"running"}, want: []string{"RUNNING"}, wantExact: true},
+		{name: "mixed case", states: []string{"ScHeDuLeD"}, want: []string{"SCHEDULED"}, wantExact: true},
+		{name: "distinct states are not collapsed", states: []string{"assigned", "accepted"}, want: []string{"ASSIGNED", "ACCEPTED"}, wantExact: true},
+		{name: "states with no generated constant still map", states: []string{"platform_limited"}, want: []string{"PLATFORM_LIMITED"}, wantExact: true},
+		{name: "passed narrows to finished", states: []string{"passed"}, want: []string{"FINISHED"}, wantExact: false},
+		{name: "failed narrows to finished", states: []string{"failed"}, want: []string{"FINISHED"}, wantExact: false},
+		{name: "passed and failed dedupe", states: []string{"passed", "failed"}, want: []string{"FINISHED"}, wantExact: false},
+		{name: "one inexact state taints the set", states: []string{"running", "passed"}, want: []string{"RUNNING", "FINISHED"}, wantExact: false},
 	}
 
 	for _, tt := range tests {
@@ -667,7 +666,7 @@ func TestQueueJobListOutputsPublicUUID(t *testing.T) {
 			page := `[{"node":{"__typename":"JobTypeCommand","id":"graphql-node-id","uuid":"` + uuid + `","state":"RUNNING","agent":{"id":"graphql-agent-id","uuid":"` + agentUUID + `","name":"test-agent"}}}]`
 			server := jobListGraphQLServer(t, page, &calls)
 			f := newJobListTestFactory(t, server.URL, nil)
-			f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+			f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 			jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", jobListOptions{queue: queue, limit: 1})
 			if err != nil {
@@ -696,13 +695,38 @@ func TestQueueJobListOutputsPublicUUID(t *testing.T) {
 	}
 }
 
+func TestQueueJobListKeepsNonCommandJobsAsUnknown(t *testing.T) {
+	// The jobs connection also returns block, wait and trigger jobs, which
+	// carry no command fields.
+	for _, queue := range []string{"packages-on-origin", "unclustered-queue"} {
+		t.Run(queue, func(t *testing.T) {
+			var calls []map[string]any
+			page := `[{"node":{"__typename":"JobTypeBlock"}},{"node":{"__typename":"JobTypeCommand","uuid":"uuid-1","state":"FINISHED","exitStatus":"0","command":"make"}}]`
+			server := jobListGraphQLServer(t, page, &calls)
+			f := newJobListTestFactory(t, server.URL, nil)
+			f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
+
+			jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", jobListOptions{queue: queue, limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs) != 2 || jobs[0].ID != "unknown" || jobs[0].State != "unknown" {
+				t.Fatalf("jobs = %#v, want an unknown row first", jobs)
+			}
+			if jobs[1].ID != "uuid-1" || jobs[1].State != "passed" || jobs[1].Command != "make" {
+				t.Fatalf("command job = %#v, want uuid-1, passed, make", jobs[1])
+			}
+		})
+	}
+}
+
 func TestQueueJobListSendsStateFilterToServer(t *testing.T) {
 	var calls []map[string]any
 	page := `[{"node":{"__typename":"JobTypeCommand","id":"job-1","uuid":"uuid-1","state":"RUNNING"}}]`
 	server := jobListGraphQLServer(t, page, &calls)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "packages-on-origin", state: []string{"running"}, limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -748,7 +772,7 @@ func TestQueueJobListSendsCreationWindowToServer(t *testing.T) {
 				var calls []map[string]any
 				server := jobListGraphQLServer(t, `[]`, &calls)
 				f := newJobListTestFactory(t, server.URL, nil)
-				f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+				f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 				before := time.Now()
 				opts := jobListOptions{queue: queue, since: tt.since, until: tt.until, limit: 100}
@@ -826,7 +850,7 @@ func TestQueueJobListStopsPagingWhenServerFiltersState(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "packages-on-origin", state: []string{"running"}, limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -853,7 +877,7 @@ func TestQueueJobListKeepsClientFilterForPassed(t *testing.T) {
 	server := jobListGraphQLServer(t, page, &calls)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "packages-on-origin", state: []string{"passed"}, limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -899,7 +923,7 @@ func TestQueueJobListBoundsPagingForClientSideFilters(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "busy", duration: ">10m", limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -940,7 +964,7 @@ func TestQueueJobListDoesNotBoundPagingWhenServerFiltersEverything(t *testing.T)
 	t.Cleanup(server.Close)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "busy", state: []string{"running"}, limit: 25}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)

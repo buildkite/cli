@@ -2,12 +2,12 @@ package user
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"sync"
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
-	"github.com/buildkite/cli/v3/internal/graphql"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/buildkite/cli/v3/pkg/cmd/validation"
 )
@@ -51,6 +51,9 @@ func (c *InviteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	return createInvite(ctx, f, org.GraphQLID, c.Emails...)
 }
 
+//go:embed graphql/invite_user.graphql
+var inviteUserMutation string
+
 func createInvite(ctx context.Context, f *factory.Factory, orgID string, emails ...string) error {
 	if len(emails) == 0 {
 		return nil
@@ -63,7 +66,8 @@ func createInvite(ctx context.Context, f *factory.Factory, orgID string, emails 
 		wg.Add(1)
 		go func(email string) {
 			defer wg.Done()
-			_, err := graphql.InviteUser(ctx, f.GraphQLClient, orgID, []string{email})
+			variables := map[string]any{"organization": orgID, "emails": []string{email}}
+			err := f.GraphQLClient.Do(ctx, inviteUserMutation, variables, nil)
 			if err != nil {
 				errChan <- fmt.Errorf("error creating user invite for %s: %w", email, err)
 			}

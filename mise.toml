@@ -46,9 +46,9 @@ run = "go test ./..."
 description = "Run govulncheck against all packages"
 run = "govulncheck ./..."
 
-[tasks.generate]
-description = "Regenerate the GraphQL client code"
-run = "go generate ./cmd/generate"
+[tasks.schema]
+description = "Download the GraphQL schema to schema.graphql"
+run = "go run ./cmd/schema"
 
 [tasks.hooks]
 description = "Install the repository git hooks"

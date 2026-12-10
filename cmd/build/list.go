@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
-	"github.com/buildkite/cli/v3/internal/graphql"
 	bkIO "github.com/buildkite/cli/v3/internal/io"
 	pipelineResolver "github.com/buildkite/cli/v3/internal/pipeline/resolver"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
@@ -488,9 +488,25 @@ func isValidEmail(s string) bool {
 	return err == nil
 }
 
+//go:embed graphql/find_user_by_email.graphql
+var findUserByEmailQuery string
+
 func resolveCreatorEmailToUserID(ctx context.Context, f *factory.Factory, org, email string) (string, error) {
-	resp, err := graphql.FindUserByEmail(ctx, f.GraphQLClient, org, email)
-	if err != nil {
+	var resp struct {
+		Organization *struct {
+			Members *struct {
+				Edges []struct {
+					Node *struct {
+						User struct {
+							ID string `json:"id"`
+						} `json:"user"`
+					} `json:"node"`
+				} `json:"edges"`
+			} `json:"members"`
+		} `json:"organization"`
+	}
+	variables := map[string]any{"organization": org, "email": email}
+	if err := f.GraphQLClient.Do(ctx, findUserByEmailQuery, variables, &resp); err != nil {
 		return "", fmt.Errorf("failed to query user by email: %w", err)
 	}
 
@@ -504,7 +520,7 @@ func resolveCreatorEmailToUserID(ctx context.Context, f *factory.Factory, org, e
 	}
 
 	// Decode GraphQL ID and extract UUID
-	decoded, err := base64.StdEncoding.DecodeString(member.User.Id)
+	decoded, err := base64.StdEncoding.DecodeString(member.User.ID)
 	if err != nil {
 		return "", fmt.Errorf("failed to decode user ID: %w", err)
 	}

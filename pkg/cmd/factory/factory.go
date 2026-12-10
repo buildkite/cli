@@ -10,10 +10,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Khan/genqlient/graphql"
 	"github.com/buildkite/cli/v3/cmd/version"
 	"github.com/buildkite/cli/v3/internal/artifact"
 	"github.com/buildkite/cli/v3/internal/config"
+	"github.com/buildkite/cli/v3/internal/graphql"
 	bkhttp "github.com/buildkite/cli/v3/internal/http"
 	"github.com/buildkite/cli/v3/pkg/keyring"
 	buildkite "github.com/buildkite/go-buildkite/v5"
@@ -26,7 +26,7 @@ type Factory struct {
 	Config        *config.Config
 	GitRepository *git.Repository
 	HTTPClient    *http.Client
-	GraphQLClient graphql.Client
+	GraphQLClient *graphql.Client
 	RestAPIClient *buildkite.Client
 	Version       string
 	SkipConfirm   bool
@@ -245,10 +245,6 @@ func redactHeaders(headers http.Header) {
 	}
 }
 
-type gqlHTTPClient struct {
-	client *http.Client
-}
-
 func init() {
 	baseUserAgent = fmt.Sprintf("%s buildkite-cli/%s", buildkite.DefaultUserAgent, version.Version)
 }
@@ -276,12 +272,6 @@ func ApplyCredentialStoreFromConfig(conf *config.Config) {
 		return
 	}
 	_ = os.Setenv(keyring.CredentialStoreEnv, store)
-}
-
-func (a *gqlHTTPClient) Do(req *http.Request) (*http.Response, error) {
-	// Auth and User-Agent are injected by AuthTransport in the
-	// shared HTTP transport chain, so we don't set them here.
-	return a.client.Do(req)
 }
 
 func New(opts ...FactoryOpt) (*Factory, error) {
@@ -370,13 +360,11 @@ func New(opts ...FactoryOpt) (*Factory, error) {
 		return nil, fmt.Errorf("creating buildkite client: %w", err)
 	}
 
-	graphqlHTTPClient := &gqlHTTPClient{client: httpClient}
-
 	return &Factory{
 		Config:        conf,
 		GitRepository: repo,
 		HTTPClient:    httpClient,
-		GraphQLClient: graphql.NewClient(conf.GetGraphQLEndpoint(), graphqlHTTPClient),
+		GraphQLClient: graphql.NewClient(conf.GetGraphQLEndpoint(), httpClient),
 		RestAPIClient: buildkiteClient,
 		Version:       version.Version,
 		NoPager:       conf.PagerDisabled(),
