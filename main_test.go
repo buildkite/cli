@@ -234,13 +234,16 @@ func TestApiDiagnostics(t *testing.T) {
 			t.Setenv("BUILDKITE_API_TOKEN", "request-secret")
 			t.Setenv("BK_TELEMETRY", "false")
 			requests := 0
+			// Each retry waits at least 500ms. The default case keeps the
+			// retries to check that warnings stay off stderr without debug.
+			retries := tt.diagnose || tt.name == "default"
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
 				if r.URL.Path != "/v2/organizations/test-org/test" || r.Header.Get("Authorization") != "Bearer request-secret" {
 					t.Error("unexpected request path or authorization")
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if requests <= 2 {
+				if retries && requests <= 2 {
 					w.Header().Set("RateLimit-Reset", "0")
 					w.WriteHeader(http.StatusTooManyRequests)
 					fmt.Fprint(w, `{"message":"rate limited"}`)
@@ -251,7 +254,11 @@ func TestApiDiagnostics(t *testing.T) {
 			defer server.Close()
 			t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
 			code, stdout, stderr := runCLI(t, tt.args...)
-			if code != 0 || requests != 3 {
+			wantRequests := 1
+			if retries {
+				wantRequests = 3
+			}
+			if code != 0 || requests != wantRequests {
 				t.Fatalf("exit=%d, requests=%d, stderr=%s", code, requests, stderr)
 			}
 			var result struct {
@@ -267,15 +274,21 @@ func TestApiDiagnostics(t *testing.T) {
 				}
 				return
 			}
-			for _, marker := range []string{"DEBUG request uri=", "DEBUG response uri=", "Authorization: Bearer [REDACTED]", `"access_token":"[REDACTED]"`} {
-				if strings.Count(stderr, marker) != 1 {
-					t.Errorf("expected exactly one %q in stderr: %s", marker, stderr)
+			// The debug log shows each HTTP attempt, including the two rate limited ones.
+			for marker, want := range map[string]int{
+				"DEBUG request uri=":               3,
+				"DEBUG response uri=":              3,
+				"Authorization: Bearer [REDACTED]": 3,
+				`"access_token":"[REDACTED]"`:      1,
+			} {
+				if got := strings.Count(stderr, marker); got != want {
+					t.Errorf("expected %d of %q in stderr, got %d: %s", want, marker, got, stderr)
 				}
 			}
-			if strings.Count(stderr, "WARNING: Rate limit exceeded, retrying in 0s @ ") != 2 {
+			if strings.Count(stderr, "WARNING: Rate limit exceeded, retrying in ") != 2 {
 				t.Errorf("expected one warning per retry: %s", stderr)
 			}
-			for _, attempt := range []string{"(attempt 0)", "(attempt 1)"} {
+			for _, attempt := range []string{"(attempt 1)", "(attempt 2)"} {
 				if strings.Count(stderr, attempt) != 1 {
 					t.Errorf("expected one warning for %s: %s", attempt, stderr)
 				}
