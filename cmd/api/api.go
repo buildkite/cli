@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Khan/genqlient/graphql"
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
 	httpClient "github.com/buildkite/cli/v3/internal/http"
@@ -23,25 +22,23 @@ import (
 	buildkite "github.com/buildkite/go-buildkite/v5"
 	"github.com/itchyny/gojq"
 	"github.com/mattn/go-isatty"
-	"github.com/vektah/gqlparser/v2/ast"
-	"github.com/vektah/gqlparser/v2/parser"
 )
 
 type ApiCmd struct {
-	Endpoint  string   `arg:"" optional:"" help:"API endpoint to call"`
+	Endpoint  string   `arg:"" optional:"" help:"API endpoint to call, or graphql for a GraphQL request"`
 	Method    string   `help:"HTTP method to use (default GET, or POST when a body or fields are given)" short:"X"`
 	RawFields []string `help:"Add a string parameter in key=value format" short:"f" name:"raw-field" sep:"none"`
 	Fields    []string `help:"Add a typed parameter in key=value format; true, false, null and integers are converted, @file reads a file, @- reads stdin" short:"F" name:"field" sep:"none"`
 	Headers   []string `help:"Headers to include in the request" short:"H" sep:"none" aliases:"header"`
 	Data      string   `help:"Data to send in the request body; use - to read from stdin" short:"d"`
 	Input     string   `help:"File to send as the request body; use - to read from stdin. Fields then go in the query string"`
-	Paginate  bool     `help:"Request every page of results by following the Link header (GET only)"`
+	Paginate  bool     `help:"Request every page of results: REST follows the Link header (GET only), GraphQL follows pageInfo.endCursor"`
 	Slurp     bool     `help:"With --paginate, write one JSON array that holds every page"`
 	JQ        string   `help:"Filter the response with a jq expression" name:"jq"`
 	Include   bool     `help:"Write the HTTP status line and response headers before the body" short:"i"`
 	Silent    bool     `help:"Do not write the response body"`
 	Analytics bool     `help:"Use the Test Analytics endpoint"`
-	File      string   `help:"File containing GraphQL query"`
+	File      string   `help:"File containing GraphQL query; the same as graphql -F query=@file" hidden:""`
 }
 
 func (c *ApiCmd) Help() string {
@@ -54,6 +51,7 @@ The endpoint is one of:
   - a path from the API root, such as /v2/user or /v2/access-token
   - a full URL on the configured REST API host, such as a "url" value
     from an earlier response
+  - graphql, which sends a GraphQL request
 
 The endpoint can contain {org}, which is replaced with the organization slug.
 
@@ -66,6 +64,13 @@ and integers, reads @file or @- (stdin), and replaces {org}. Keys can nest:
 The response body is written to stdout unchanged. JSON is indented when
 stdout is a terminal. When the API returns an HTTP error, the error body is
 written to stdout, a summary is written to stderr, and the exit code is 1.
+
+For graphql, the query field holds the query and all other fields are
+variables. --data or --input can send the whole request body instead. A
+response with GraphQL errors is written to stdout in full, and the exit code
+is 1. With --paginate, the query must declare $endCursor and select
+pageInfo { hasNextPage endCursor }. The first pageInfo in the response is
+used, so select it before any nested connections.
 
 With --paginate, pages that are JSON arrays are merged into one array,
 unless --include is given. --jq runs on each page. String results are
@@ -113,8 +118,22 @@ Examples:
   # To get all test suites
   $ bk api --analytics /suites
 
-  # Run GraphQL query from file
-  $ bk api --file get_build.graphql
+  # Run a GraphQL query
+  $ bk api graphql -f query='query { viewer { user { name } } }'
+
+  # Run a GraphQL query from a file, with variables
+  $ bk api graphql -F query=@get_build.graphql -F slug={org}/my-pipeline/42
+
+  # Get every pipeline with GraphQL pagination
+  $ bk api graphql --paginate -F query='
+    query($endCursor: String) {
+      organization(slug: "{org}") {
+        pipelines(first: 100, after: $endCursor) {
+          pageInfo { hasNextPage endCursor }
+          edges { node { slug } }
+        }
+      }
+    }' --jq '.data.organization.pipelines.edges[].node.slug'
 `
 }
 
@@ -198,9 +217,9 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 		factory.WithDebug(globals.EnableDebug()),
 		factory.WithRESTClientOptions(buildkite.WithRateLimitNotify(notify)),
 	}
-	// The GraphQL client has no retry of its own, so file queries keep the
-	// rate limit transport. REST requests use the go-buildkite retry only.
-	if c.File != "" {
+	// GraphQL requests do not go through go-buildkite, so they use the rate
+	// limit transport. REST requests use the go-buildkite retry only.
+	if c.isGraphQL() {
 		rl := httpClient.NewRateLimitTransport(nil)
 		rl.MaxRetryDelay = 60 * time.Second
 		rl.OnRateLimit = func(attempt int, delay time.Duration) {
@@ -224,11 +243,6 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 		return err
 	}
 
-	// Handle GraphQL file queries
-	if c.File != "" {
-		return c.handleGraphQLQuery(context.Background(), f)
-	}
-
 	var jq *gojq.Code
 	if c.JQ != "" {
 		query, err := gojq.Parse(c.JQ)
@@ -250,6 +264,10 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	orgSlug := f.Config.OrganizationSlug()
+	if c.isGraphQL() {
+		return c.runGraphQL(f, orgSlug, jq, customHeaders)
+	}
+
 	params, err := parseFields(c.RawFields, c.Fields, orgSlug, os.Stdin)
 	if err != nil {
 		return err
@@ -388,10 +406,26 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 // validateFlags rejects flag combinations that have no clear meaning.
 func (c *ApiCmd) validateFlags() error {
 	hasFields := len(c.RawFields) > 0 || len(c.Fields) > 0
-	restOnly := hasFields || c.Input != "" || c.Paginate || c.Slurp || c.JQ != "" || c.Include || c.Silent
+	if c.isGraphQL() {
+		switch {
+		case c.File != "" && c.Endpoint != "" && !isGraphQLEndpoint(c.Endpoint):
+			return fmt.Errorf("--file sends a GraphQL request, so it cannot be used with the endpoint %q", c.Endpoint)
+		case c.File != "" && (c.Data != "" || c.Input != ""):
+			return fmt.Errorf("--file cannot be used with --data or --input")
+		case c.Analytics:
+			return fmt.Errorf("--analytics cannot be used with GraphQL requests")
+		case c.Method != "" && !strings.EqualFold(c.Method, http.MethodPost):
+			return fmt.Errorf("GraphQL requests always use POST")
+		case c.Data != "" && hasFields:
+			return fmt.Errorf("--data sends the whole GraphQL request, so it cannot be used with fields")
+		case c.Input != "" && hasFields:
+			return fmt.Errorf("--input sends the whole GraphQL request, so it cannot be used with fields")
+		case c.Paginate && (c.Data != "" || c.Input != ""):
+			return fmt.Errorf("--paginate needs the GraphQL query in fields, not in --data or --input")
+		}
+	}
+
 	switch {
-	case c.File != "" && restOnly:
-		return fmt.Errorf("--file does not support fields, --input, --paginate, --slurp, --jq, --include or --silent")
 	case c.Slurp && c.Include:
 		return fmt.Errorf("--slurp cannot be used with --include")
 	case c.Data != "" && c.Input != "":
@@ -609,63 +643,5 @@ func writeBody(body []byte) error {
 	if _, err := stdout().Write(body); err != nil {
 		return fmt.Errorf("error writing response: %w", err)
 	}
-	return nil
-}
-
-func (c *ApiCmd) handleGraphQLQuery(ctx context.Context, f *factory.Factory) error {
-	// Read the GraphQL query from file
-	queryBytes, err := os.ReadFile(c.File)
-	if err != nil {
-		return fmt.Errorf("error reading GraphQL query file %s: %w", c.File, err)
-	}
-
-	// Validate and parse GraphQL query
-	query := strings.TrimSpace(string(queryBytes))
-	if query == "" {
-		return fmt.Errorf("GraphQL query file %s is empty", c.File)
-	}
-
-	doc, err := parser.ParseQuery(&ast.Source{Input: query})
-	if err != nil {
-		return fmt.Errorf("invalid GraphQL query: %w", err)
-	}
-
-	// Validate that we have at least one operation
-	if len(doc.Operations) == 0 {
-		return fmt.Errorf("GraphQL query must contain at least one operation (query, mutation, or subscription)")
-	}
-
-	// Extract and validate operation name (Buildkite GraphQL API requires named operations)
-	opName := doc.Operations[0].Name
-	if opName == "" {
-		return fmt.Errorf("GraphQL operation must have a name when using file input. Please add a name after the operation type, e.g., 'query MyQuery { ... }'")
-	}
-
-	// Create GraphQL request using the existing client infrastructure
-	req := &graphql.Request{
-		OpName: opName,
-		Query:  query,
-	}
-
-	// Use a generic response type for raw queries
-	resp := &graphql.Response{Data: new(interface{})}
-
-	// Use the existing GraphQL client
-	if err = f.GraphQLClient.MakeRequest(ctx, req, resp); err != nil {
-		return fmt.Errorf("error making GraphQL request: %w", err)
-	}
-
-	// Format and print the response
-	responseBytes, err := json.Marshal(resp)
-	if err != nil {
-		return fmt.Errorf("error marshaling response: %w", err)
-	}
-
-	var prettyJSON bytes.Buffer
-	if err = json.Indent(&prettyJSON, responseBytes, "", "  "); err != nil {
-		return fmt.Errorf("error formatting JSON response: %w", err)
-	}
-
-	fmt.Println(prettyJSON.String())
 	return nil
 }
