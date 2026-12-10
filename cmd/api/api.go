@@ -65,10 +65,12 @@ The response body is written to stdout unchanged. JSON is indented when
 stdout is a terminal. When the API returns an HTTP error, the error body is
 written to stdout, a summary is written to stderr, and the exit code is 1.
 
-For graphql, the query field holds the query and all other fields are
-variables. --data or --input can send the whole request body instead. A
-response with GraphQL errors is written to stdout in full, and the exit code
-is 1. With --paginate, the query must declare $endCursor and select
+For graphql, the query field holds the query, the operationName field
+selects an operation, and all other fields are variables. When the query
+holds several operations and no operationName is given, the first one
+runs. --data or --input can send the whole request body instead. A
+response with GraphQL errors is written to stdout in full, and the exit
+code is 1. With --paginate, the query must declare $endCursor and select
 pageInfo { hasNextPage endCursor }. The first pageInfo in the response is
 used, so select it before any nested connections.
 

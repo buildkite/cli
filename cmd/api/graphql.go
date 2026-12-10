@@ -14,6 +14,8 @@ import (
 
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/itchyny/gojq"
+	"github.com/vektah/gqlparser/v2/ast"
+	"github.com/vektah/gqlparser/v2/parser"
 )
 
 // endCursorVariable matches the $endCursor variable, but not a longer name.
@@ -31,7 +33,7 @@ func (c *ApiCmd) isGraphQL() bool {
 // response. The query field holds the query, and other fields are variables.
 func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, headers http.Header) error {
 	var body []byte
-	var query string
+	var query, operationName string
 	var variables map[string]any
 	var err error
 
@@ -52,6 +54,10 @@ func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, h
 		}
 		q, hasQuery := variables["query"]
 		delete(variables, "query")
+		if name, ok := variables["operationName"]; ok {
+			operationName, _ = name.(string)
+			delete(variables, "operationName")
+		}
 		if c.File != "" {
 			if hasQuery {
 				return fmt.Errorf("--file and a query field cannot be used together")
@@ -66,6 +72,11 @@ func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, h
 		if strings.TrimSpace(query) == "" {
 			return fmt.Errorf("GraphQL requests need a query: use -f query='...' or -F query=@file")
 		}
+		// A document with several operations needs an operation name. As
+		// before, --file and a query without one run the first operation.
+		if operationName == "" {
+			operationName = firstOperationName(query)
+		}
 		if c.Paginate && !endCursorVariable.MatchString(query) {
 			return fmt.Errorf("--paginate needs the query to declare $endCursor and select pageInfo { hasNextPage endCursor }")
 		}
@@ -77,6 +88,9 @@ func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, h
 	for {
 		if query != "" {
 			request := map[string]any{"query": query}
+			if operationName != "" {
+				request["operationName"] = operationName
+			}
 			if len(variables) > 0 {
 				request["variables"] = variables
 			}
@@ -112,7 +126,7 @@ func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, h
 		var cursor string
 		if c.Paginate && resp.StatusCode < 400 {
 			hasNext, cursor, found = findPageInfo(page)
-			if hasNext && cursors[cursor] {
+			if hasNext && cursors[cursor] && graphQLErrors(page) == "" {
 				break
 			}
 		}
@@ -163,6 +177,16 @@ func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, h
 	}
 
 	return out.flush()
+}
+
+// firstOperationName returns the name of the first operation when query
+// holds more than one, and "" otherwise or when the query does not parse.
+func firstOperationName(query string) string {
+	doc, err := parser.ParseQuery(&ast.Source{Input: query})
+	if err != nil || len(doc.Operations) < 2 {
+		return ""
+	}
+	return doc.Operations[0].Name
 }
 
 // graphQLErrors returns the first message in a GraphQL "errors" array,

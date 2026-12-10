@@ -1274,3 +1274,57 @@ func TestFindPageInfo(t *testing.T) {
 		})
 	}
 }
+
+func TestApiGraphQLOperationName(t *testing.T) {
+	bodies := graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		_, _ = w.Write([]byte(`{"data":{}}`))
+	})
+	const doc = "query First { viewer { id } }\nquery Second { viewer { id } }\n"
+	file := t.TempDir() + "/q.graphql"
+	if err := os.WriteFile(file, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// --file with several operations runs the first one, as it did before.
+	if _, err := runAPI(t, "--file", file); err != nil {
+		t.Fatal(err)
+	}
+	// An operationName field picks another one and is not a variable.
+	if _, err := runAPI(t, "graphql", "-F", "query=@"+file, "-f", "operationName=Second"); err != nil {
+		t.Fatal(err)
+	}
+	// One operation needs no name.
+	if _, err := runAPI(t, "graphql", "-f", "query={ viewer { id } }"); err != nil {
+		t.Fatal(err)
+	}
+
+	var got []map[string]any
+	for _, b := range *bodies {
+		var req map[string]any
+		_ = json.Unmarshal([]byte(b), &req)
+		got = append(got, req)
+	}
+	if len(got) != 3 || got[0]["operationName"] != "First" || got[1]["operationName"] != "Second" || got[1]["variables"] != nil {
+		t.Errorf("request bodies = %q, want First, then Second with no variables", *bodies)
+	}
+	if _, ok := got[2]["operationName"]; ok {
+		t.Errorf("single operation request = %q, want no operationName", (*bodies)[2])
+	}
+}
+
+func TestApiGraphQLPaginateReportsErrorsOnRepeatedCursor(t *testing.T) {
+	const second = `{"data":{"p":{"pageInfo":{"hasNextPage":true,"endCursor":"same"}}},"errors":[{"message":"partial failure"}]}`
+	var bodies *[]string
+	bodies = graphQLServer(t, func(w http.ResponseWriter, _ []byte) {
+		if len(*bodies) > 1 {
+			_, _ = w.Write([]byte(second))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"p":{"pageInfo":{"hasNextPage":true,"endCursor":"same"}}}}`))
+	})
+
+	out, err := runAPI(t, "graphql", "--paginate", "-f", "query="+paginatedQuery)
+	if err == nil || !strings.Contains(err.Error(), "partial failure") || !strings.HasSuffix(out, second) {
+		t.Errorf("stdout = %q, error = %v, want the error response and a failure", out, err)
+	}
+}
