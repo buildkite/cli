@@ -44,6 +44,7 @@ type factoryConfig struct {
 	orgOverride     string
 	transport       http.RoundTripper
 	userAgentSuffix string
+	restClientOpts  []buildkite.ClientOpt
 }
 
 // WithDebug enables debug output for REST API calls
@@ -67,6 +68,13 @@ func WithOrgOverride(org string) FactoryOpt {
 func WithTransport(t http.RoundTripper) FactoryOpt {
 	return func(c *factoryConfig) {
 		c.transport = t
+	}
+}
+
+// WithRESTClientOptions adds options to the go-buildkite REST API client.
+func WithRESTClientOptions(opts ...buildkite.ClientOpt) FactoryOpt {
+	return func(c *factoryConfig) {
+		c.restClientOpts = append(c.restClientOpts, opts...)
 	}
 }
 
@@ -355,6 +363,7 @@ func New(opts ...FactoryOpt) (*Factory, error) {
 		buildkite.WithUserAgent(userAgent),
 		buildkite.WithHTTPClient(httpClient),
 	}
+	clientOpts = append(clientOpts, cfg.restClientOpts...)
 
 	buildkiteClient, err := buildkite.NewOpts(clientOpts...)
 	if err != nil {

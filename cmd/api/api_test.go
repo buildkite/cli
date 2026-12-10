@@ -1,19 +1,17 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
-	httpClient "github.com/buildkite/cli/v3/internal/http"
-	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/buildkite/cli/v3/pkg/keyring"
 )
 
@@ -85,7 +83,7 @@ func TestBuildFullEndpoint(t *testing.T) {
 	}
 }
 
-func TestNewRESTClient_UsesFactoryRefreshAwareHTTPClient(t *testing.T) {
+func TestApiRefreshesExpiredToken(t *testing.T) {
 	keyring.MockForTesting()
 	defer keyring.ResetForTesting()
 
@@ -126,26 +124,18 @@ func TestNewRESTClient_UsesFactoryRefreshAwareHTTPClient(t *testing.T) {
 		t.Fatalf("SetRefreshToken() error = %v", err)
 	}
 
-	rl := httpClient.NewRateLimitTransport(nil)
-	f, err := factory.New(factory.WithTransport(rl))
+	out, err := runAPI(t, "/test")
 	if err != nil {
-		t.Fatalf("factory.New() error = %v", err)
+		t.Fatalf("Run() error = %v", err)
+	}
+	if out != "{\"ok\":true}\n" {
+		t.Fatalf("stdout = %q, want refreshed response", out)
 	}
 
-	client := newRESTClient(f)
-
-	var response map[string]bool
-	if err := client.Get(context.Background(), "/v2/organizations/test-org/test", &response); err != nil {
-		t.Fatalf("client.Get() error = %v", err)
-	}
-	if !response["ok"] {
-		t.Fatalf("expected ok response, got %#v", response)
-	}
-
-	if got := f.Config.APITokenForOrg("test-org"); got != "new-token" {
+	if got, _ := kr.Get("test-org"); got != "new-token" {
 		t.Fatalf("expected refreshed access token in keyring, got %q", got)
 	}
-	if got := f.Config.RefreshTokenForOrg("test-org"); got != "new-refresh-token" {
+	if got, _ := kr.GetRefreshToken("test-org"); got != "new-refresh-token" {
 		t.Fatalf("expected rotated refresh token in keyring, got %q", got)
 	}
 }
@@ -161,7 +151,7 @@ func TestApiDataRequestBody(t *testing.T) {
 	}{
 		{"stdin JSON", "-", largeJSON, largeJSON},
 		{"inline JSON", largeJSON, "", largeJSON},
-		{"inline non-JSON", "plain text", "", `"plain text"`},
+		{"inline non-JSON", "plain text", "", "plain text"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -203,18 +193,7 @@ func TestApiDataRequestBody(t *testing.T) {
 			os.Stdin = stdin
 			defer func() { os.Stdin = oldStdin }()
 
-			var command struct {
-				Api ApiCmd `cmd:""`
-			}
-			parser, err := kong.New(&command)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, err := parser.Parse([]string{"api", "/test", "--data", tc.data})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := command.Api.Run(ctx, cli.Globals{}); err != nil {
+			if _, err := runAPI(t, "/test", "--data", tc.data); err != nil {
 				t.Fatal(err)
 			}
 			if err := <-writeResult; err != nil {
@@ -277,18 +256,7 @@ func TestApiHeaders(t *testing.T) {
 	defer server.Close()
 	t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
 
-	var command struct {
-		Api ApiCmd `cmd:""`
-	}
-	parser, err := kong.New(&command)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, err := parser.Parse([]string{"api", "/test", "--headers", "X-Custom: one", "-H", "x-custom:two", "-H", "Accept: text/plain, application/json"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := command.Api.Run(ctx, cli.Globals{}); err != nil {
+	if _, err := runAPI(t, "/test", "--headers", "X-Custom: one", "-H", "x-custom:two", "-H", "Accept: text/plain, application/json"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -319,5 +287,246 @@ func TestApiInvalidHeader(t *testing.T) {
 	}
 	if err := command.Api.Run(ctx, cli.Globals{}); err == nil || !strings.Contains(err.Error(), "invalid header") {
 		t.Fatalf("Run() error = %v, want invalid header error", err)
+	}
+}
+
+// runAPI runs bk api with args and returns what it wrote to stdout.
+func runAPI(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	var out strings.Builder
+	oldStdout, oldIsTerminal := stdout, stdoutIsTerminal
+	stdout = func() io.Writer { return &out }
+	stdoutIsTerminal = func() bool { return false }
+	defer func() { stdout, stdoutIsTerminal = oldStdout, oldIsTerminal }()
+
+	var command struct {
+		Api ApiCmd `cmd:""`
+	}
+	parser, err := kong.New(&command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := parser.Parse(append([]string{"api"}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = command.Api.Run(ctx, cli.Globals{})
+	return out.String(), err
+}
+
+func setupAPIServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "test-org")
+	t.Setenv("BUILDKITE_API_TOKEN", "test-token")
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+	return server
+}
+
+func TestResolveEndpoint(t *testing.T) {
+	t.Parallel()
+
+	base, err := url.Parse("https://api.buildkite.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	testcases := map[string]struct {
+		endpoint, want, wantErr string
+	}{
+		"organization path":         {endpoint: "/pipelines", want: "v2/organizations/test-org/pipelines"},
+		"analytics path":            {endpoint: "suites", want: "v2/analytics/organizations/test-org/suites"},
+		"API root path":             {endpoint: "/v2/user", want: "v2/user"},
+		"API root path, no slash":   {endpoint: "v2/access-token", want: "v2/access-token"},
+		"API root path with query":  {endpoint: "/v2?x=1", want: "v2?x=1"},
+		"path that starts with v2x": {endpoint: "/v2x", want: "v2/organizations/test-org/v2x"},
+		"full URL on API host": {
+			endpoint: "https://api.buildkite.com/v2/organizations/acme/pipelines?page=2",
+			want:     "https://api.buildkite.com/v2/organizations/acme/pipelines?page=2",
+		},
+		"full URL on other host":   {endpoint: "https://example.com/v2/user", wantErr: "not on the configured REST API host"},
+		"full URL with plain http": {endpoint: "http://api.buildkite.com/v2/user", wantErr: "not on the configured REST API host"},
+		"lookalike host suffix":    {endpoint: "https://api.buildkite.com.evil.com/v2/user", wantErr: "not on the configured REST API host"},
+		"lookalike host userinfo":  {endpoint: "https://api.buildkite.com@evil.com/v2/user", wantErr: "not on the configured REST API host"},
+	}
+
+	for name, tc := range testcases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := resolveEndpoint(tc.endpoint, "test-org", false, base)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("resolveEndpoint(%q) error = %v, want %q", tc.endpoint, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveEndpoint(%q) error = %v", tc.endpoint, err)
+			}
+			if got != tc.want {
+				t.Errorf("resolveEndpoint(%q) = %q, want %q", tc.endpoint, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestApiWritesResponseBodyUnchanged(t *testing.T) {
+	// Decoding into Go values would sort the keys and round the integer.
+	const body = `{"zeta":1,"alpha":12345678901234567890}`
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v2/user" {
+			t.Errorf("path = %q, want /v2/user", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(body))
+	})
+
+	out, err := runAPI(t, "/v2/user")
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if out != body {
+		t.Errorf("stdout = %q, want %q", out, body)
+	}
+}
+
+func TestApiIndentsJSONForTerminal(t *testing.T) {
+	var out strings.Builder
+	oldStdout, oldIsTerminal := stdout, stdoutIsTerminal
+	stdout = func() io.Writer { return &out }
+	stdoutIsTerminal = func() bool { return true }
+	defer func() { stdout, stdoutIsTerminal = oldStdout, oldIsTerminal }()
+
+	if err := writeBody([]byte(`{"zeta":1,"alpha":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\n  \"zeta\": 1,\n  \"alpha\": 2\n}\n"; out.String() != want {
+		t.Errorf("stdout = %q, want %q", out.String(), want)
+	}
+}
+
+func TestApiNoContent(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	out, err := runAPI(t, "-X", "DELETE", "/pipelines/example")
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q, want no output", out)
+	}
+}
+
+func TestApiHTTPErrorWritesBodyToStdout(t *testing.T) {
+	// The body is longer than the old 200 character limit, so an agent
+	// must get all of it to correct its request.
+	body := `{"message":"Validation Failed","errors":[{"field":"name","code":"` + strings.Repeat("x", 300) + `"}]}`
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(body))
+	})
+
+	out, err := runAPI(t, "/pipelines", "--data", `{}`)
+	if err == nil {
+		t.Fatal("Run() error = nil, want HTTP error")
+	}
+	if want := "HTTP 422 Unprocessable Entity: Validation Failed (POST "; !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("error = %q, want prefix %q", err, want)
+	}
+	if out != body {
+		t.Errorf("stdout = %q, want full error body", out)
+	}
+}
+
+func TestApiHTTPErrorWithPlainTextBody(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("upstream unavailable"))
+	})
+
+	out, err := runAPI(t, "/pipelines")
+	if err == nil || !strings.HasPrefix(err.Error(), "HTTP 502 Bad Gateway (GET ") {
+		t.Fatalf("Run() error = %v, want HTTP 502 summary", err)
+	}
+	if out != "upstream unavailable" {
+		t.Errorf("stdout = %q, want error body", out)
+	}
+}
+
+func TestApiFullURL(t *testing.T) {
+	var gotPath, gotQuery, gotAuth string
+	server := setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery, gotAuth = r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`[]`))
+	})
+
+	if _, err := runAPI(t, server.URL+"/v2/organizations/other-org/pipelines?page=2"); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if gotPath != "/v2/organizations/other-org/pipelines" || gotQuery != "page=2" {
+		t.Errorf("request = %s?%s, want /v2/organizations/other-org/pipelines?page=2", gotPath, gotQuery)
+	}
+	if gotAuth != "Bearer test-token" {
+		t.Errorf("Authorization = %q, want the API token", gotAuth)
+	}
+}
+
+func TestApiFullURLOnOtherHostSendsNoRequest(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("request sent to the API host")
+	})
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("request sent to another host with Authorization %q", r.Header.Get("Authorization"))
+	}))
+	defer other.Close()
+
+	_, err := runAPI(t, other.URL+"/v2/user")
+	if err == nil || !strings.Contains(err.Error(), "not on the configured REST API host") {
+		t.Fatalf("Run() error = %v, want host error", err)
+	}
+}
+
+func TestApiRetriesRateLimitWithSameBody(t *testing.T) {
+	var bodies []string
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(body))
+		if len(bodies) == 1 {
+			w.Header().Set("RateLimit-Reset", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+
+	out, err := runAPI(t, "/pipelines", "--data", `{"name":"retry"}`)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if out != `{"ok":true}` {
+		t.Errorf("stdout = %q, want response after retry", out)
+	}
+	if len(bodies) != 2 || bodies[0] != `{"name":"retry"}` || bodies[1] != bodies[0] {
+		t.Errorf("request bodies = %q, want the same body twice", bodies)
+	}
+}
+
+func TestApiNotModifiedIsSuccess(t *testing.T) {
+	setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotModified)
+	})
+
+	out, err := runAPI(t, "/pipelines/example", "-H", `If-None-Match: "etag"`)
+	if err != nil {
+		t.Fatalf("Run() error = %v, want success for 304", err)
+	}
+	if out != "" {
+		t.Errorf("stdout = %q, want no output", out)
 	}
 }
