@@ -65,15 +65,69 @@ var (
 
 type osCredentialBackend struct{}
 
+// osReadCache keeps OS keychain reads for the life of the process. On macOS
+// each read starts /usr/bin/security, and one command reads the same entries
+// several times. Writes, deletes, and Lock clear it, and reads skip it while
+// this process holds a credential Lock, so a refresh sees changes from other
+// processes. Only hits and misses are kept, so a transient failure is retried.
+var osReadCache struct {
+	sync.Mutex
+	entries map[[2]string]osRead
+	locks   int
+}
+
+type osRead struct {
+	token string
+	err   error
+}
+
+func clearOSReadCache() {
+	osReadCache.Lock()
+	defer osReadCache.Unlock()
+	osReadCache.entries = nil
+}
+
+// holdOSReadCache clears the cache and bypasses it until release is called.
+func holdOSReadCache() (release func()) {
+	osReadCache.Lock()
+	defer osReadCache.Unlock()
+	osReadCache.entries = nil
+	osReadCache.locks++
+	return func() {
+		osReadCache.Lock()
+		defer osReadCache.Unlock()
+		osReadCache.locks--
+	}
+}
+
 func (osCredentialBackend) Set(service, user, pass string) error {
+	osReadCache.Lock()
+	defer osReadCache.Unlock()
+	osReadCache.entries = nil
 	return oskeyring.Set(service, user, pass)
 }
 
 func (osCredentialBackend) Get(service, user string) (string, error) {
-	return oskeyring.Get(service, user)
+	osReadCache.Lock()
+	defer osReadCache.Unlock()
+	key := [2]string{service, user}
+	if read, ok := osReadCache.entries[key]; ok {
+		return read.token, read.err
+	}
+	token, err := oskeyring.Get(service, user)
+	if osReadCache.locks == 0 && (err == nil || errors.Is(err, oskeyring.ErrNotFound)) {
+		if osReadCache.entries == nil {
+			osReadCache.entries = make(map[[2]string]osRead)
+		}
+		osReadCache.entries[key] = osRead{token: token, err: err}
+	}
+	return token, err
 }
 
 func (osCredentialBackend) Delete(service, user string) error {
+	osReadCache.Lock()
+	defer osReadCache.Unlock()
+	osReadCache.entries = nil
 	return oskeyring.Delete(service, user)
 }
 
@@ -415,6 +469,7 @@ func deleteReadableCredentials(service, user string, backends ...credentialBacke
 // and marks it as available so subsequent New() calls use the mock.
 func MockForTesting() {
 	oskeyring.MockInit()
+	clearOSReadCache()
 	keyringMocked = true
 	keyringAvailableOnce = sync.Once{}
 	keyringAvailableOnce.Do(func() {
@@ -425,6 +480,7 @@ func MockForTesting() {
 // ResetForTesting resets the availability cache so that the next call to
 // New() re-evaluates the environment. Intended for use in tests only.
 func ResetForTesting() {
+	clearOSReadCache()
 	keyringAvailableOnce = sync.Once{}
 	keyringAvailable = false
 	keyringMocked = false

@@ -28,11 +28,14 @@ func (k *Keyring) Lock(ctx context.Context, org string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	// Backend preference may have changed while this process was waiting.
+	// Backend preference and stored credentials may have changed while this
+	// process was waiting.
 	k.lastStore.Store("")
+	releaseCache := holdOSReadCache()
 	k.lockContext.Store(&ctx)
 	return func() {
 		k.lockContext.Store(nil)
+		releaseCache()
 		release()
 	}, nil
 }

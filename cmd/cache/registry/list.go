@@ -20,7 +20,7 @@ import (
 
 type ListCmd struct {
 	ClusterUUID string `arg:"" help:"Cluster UUID to list cache registries for" name:"cluster-uuid"`
-	PerPage     int    `help:"Number of cache registries per page" default:"30" name:"per-page"`
+	PerPage     int    `help:"Number of cache registries per page" default:"100" name:"per-page"`
 	Limit       int    `help:"Maximum number of cache registries to return" default:"100"`
 	output.OutputFlags
 }

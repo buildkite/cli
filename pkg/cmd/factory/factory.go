@@ -331,14 +331,16 @@ func New(opts ...FactoryOpt) (*Factory, error) {
 
 	// Only stored credentials may be refreshed. An explicit environment token
 	// must never be replaced by a different stored identity after a 401.
-	kr := keyring.New()
-	if refreshToken, err := kr.GetRefreshToken(org); os.Getenv("BUILDKITE_API_TOKEN") == "" && token != "" && err == nil && refreshToken != "" {
-		transport = &bkhttp.RefreshTransport{
-			Base:         transport,
-			Org:          org,
-			Keyring:      kr,
-			TokenSource:  tokenSource,
-			APIEndpoints: apiEndpoints,
+	if os.Getenv("BUILDKITE_API_TOKEN") == "" && token != "" {
+		kr := keyring.New()
+		if refreshToken, err := kr.GetRefreshToken(org); err == nil && refreshToken != "" {
+			transport = &bkhttp.RefreshTransport{
+				Base:         transport,
+				Org:          org,
+				Keyring:      kr,
+				TokenSource:  tokenSource,
+				APIEndpoints: apiEndpoints,
+			}
 		}
 	}
 
