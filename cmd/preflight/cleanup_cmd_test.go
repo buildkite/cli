@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,6 +136,65 @@ func TestCleanupCmd_Run(t *testing.T) {
 		}
 
 		refs := runGit(t, worktree, "ls-remote", "--heads", "origin")
+		if strings.Contains(refs, "bk/preflight/orphaned") {
+			t.Error("expected orphaned branch to be deleted")
+		}
+	})
+
+	t.Run("keeps branches whose build runs in a different pipeline", func(t *testing.T) {
+		t.Setenv("BUILDKITE_EXPERIMENTS", "preflight")
+
+		worktree := initTestRepo(t)
+		t.Chdir(worktree)
+
+		// A git push of a preflight branch can also start webhook builds in
+		// other pipelines of the repository, such as test-pipeline here.
+		createPreflightBranch(t, worktree, "bk/preflight/other-pipeline")
+		createPreflightBranch(t, worktree, "bk/preflight/finished-elsewhere")
+		createPreflightBranch(t, worktree, "bk/preflight/orphaned")
+
+		orgBuilds := []buildkite.Build{
+			{Number: 7, State: "running", Branch: "bk/preflight/other-pipeline"},
+			{Number: 8, State: "passed", Branch: "bk/preflight/finished-elsewhere"},
+		}
+
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			query := r.URL.Query()
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/v2/organizations/test-org/pipelines/test-pipeline/builds":
+				var builds []buildkite.Build
+				if slices.Contains(query["branch[]"], "bk/preflight/other-pipeline") {
+					builds = append(builds, buildkite.Build{Number: 3, State: "passed", Branch: "bk/preflight/other-pipeline"})
+				}
+				json.NewEncoder(w).Encode(builds)
+			case r.Method == "GET" && r.URL.Path == "/v2/organizations/test-org/builds":
+				var builds []buildkite.Build
+				for _, build := range orgBuilds {
+					if slices.Contains(query["branch[]"], build.Branch) && (len(query["state[]"]) == 0 || slices.Contains(query["state[]"], build.State)) {
+						builds = append(builds, build)
+					}
+				}
+				json.NewEncoder(w).Encode(builds)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer s.Close()
+		t.Setenv("BUILDKITE_REST_API_ENDPOINT", s.URL)
+
+		cmd := &CleanupCmd{Pipeline: "test-org/test-pipeline", Text: true}
+		if err := cmd.Run(nil, stubGlobals{}); err != nil {
+			t.Fatalf("expected no error, got: %v", err)
+		}
+
+		refs := runGit(t, worktree, "ls-remote", "--heads", "origin")
+		if !strings.Contains(refs, "bk/preflight/other-pipeline") {
+			t.Error("expected the branch of the running build in a different pipeline to be preserved")
+		}
+		if strings.Contains(refs, "bk/preflight/finished-elsewhere") {
+			t.Error("expected the branch of the finished build in a different pipeline to be deleted")
+		}
 		if strings.Contains(refs, "bk/preflight/orphaned") {
 			t.Error("expected orphaned branch to be deleted")
 		}
@@ -334,7 +394,7 @@ func TestCleanupCmd_Run(t *testing.T) {
 		}
 
 		// Only the targeted branch should have been queried for build state.
-		if len(queriedBranches) != 1 || queriedBranches[0] != targetBranch {
+		if len(queriedBranches) == 0 || slices.ContainsFunc(queriedBranches, func(b string) bool { return b != targetBranch }) {
 			t.Errorf("expected build lookup scoped to %s, got %v", targetBranch, queriedBranches)
 		}
 

@@ -3,6 +3,7 @@ package preflight
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -87,13 +88,53 @@ const (
 	maxResolveBuildQueryLength = 6000
 )
 
-// ResolveBuilds looks up the most recent build for each preflight branch and
-// populates the Build field. Branches with no matching build retain a nil Build.
+// ResolveBuilds looks up the most recent build in the pipeline for each
+// preflight branch and populates the Build field. Other pipelines that build
+// the same repository can also build a preflight branch, so a build of the
+// branch that has not finished anywhere in the organization replaces the
+// pipeline's build. Branches with no build in the pipeline and no unfinished
+// build in the organization retain a nil Build.
 func ResolveBuilds(ctx context.Context, client *buildkite.Client, org, pipeline string, branches []BranchBuild) error {
 	if len(branches) == 0 {
 		return nil
 	}
 
+	names := make([]string, 0, len(branches))
+	for i := range branches {
+		names = append(names, branches[i].Branch)
+	}
+
+	resolved, err := latestBuilds(names, func(opts *buildkite.BuildsListOptions) ([]buildkite.Build, *buildkite.Response, error) {
+		return client.Builds.ListByPipeline(ctx, org, pipeline, opts)
+	})
+	if err != nil {
+		return err
+	}
+
+	unfinished, err := latestBuilds(names, func(opts *buildkite.BuildsListOptions) ([]buildkite.Build, *buildkite.Response, error) {
+		opts.State = []string{
+			string(buildstate.Scheduled),
+			string(buildstate.Running),
+			string(buildstate.Blocked),
+			string(buildstate.Canceling),
+			string(buildstate.Failing),
+		}
+		return client.Builds.ListByOrg(ctx, org, opts)
+	})
+	if err != nil {
+		return err
+	}
+	maps.Copy(resolved, unfinished)
+
+	for i := range branches {
+		branches[i].Build = resolved[branches[i].Branch]
+	}
+
+	return nil
+}
+
+// latestBuilds returns the most recent build that list finds for each branch.
+func latestBuilds(branches []string, list func(*buildkite.BuildsListOptions) ([]buildkite.Build, *buildkite.Response, error)) (map[string]*buildkite.Build, error) {
 	resolved := make(map[string]*buildkite.Build, len(branches))
 	for _, branchBatch := range resolveBuildBranchBatches(branches) {
 		opts := &buildkite.BuildsListOptions{
@@ -106,9 +147,9 @@ func ResolveBuilds(ctx context.Context, client *buildkite.Client, org, pipeline 
 		}
 
 		for page := 0; page < maxResolveBuildPages; page++ {
-			builds, resp, err := client.Builds.ListByPipeline(ctx, org, pipeline, opts)
+			builds, resp, err := list(opts)
 			if err != nil {
-				return fmt.Errorf("listing builds for preflight branches: %w", err)
+				return nil, fmt.Errorf("listing builds for preflight branches: %w", err)
 			}
 
 			for i := range builds {
@@ -128,22 +169,17 @@ func ResolveBuilds(ctx context.Context, client *buildkite.Client, org, pipeline 
 		}
 	}
 
-	for i := range branches {
-		branches[i].Build = resolved[branches[i].Branch]
-	}
-
-	return nil
+	return resolved, nil
 }
 
-func resolveBuildBranchBatches(branches []BranchBuild) [][]string {
+func resolveBuildBranchBatches(branches []string) [][]string {
 	if len(branches) == 0 {
 		return nil
 	}
 
 	batches := make([][]string, 0, 1)
 	current := make([]string, 0, len(branches))
-	for i := range branches {
-		branch := branches[i].Branch
+	for _, branch := range branches {
 		if len(current) > 0 && resolveBuildQueryLength(append(current, branch)) > maxResolveBuildQueryLength {
 			batches = append(batches, current)
 			current = []string{branch}
