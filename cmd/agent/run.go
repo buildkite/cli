@@ -23,7 +23,7 @@ import (
 type RunCmd struct {
 	Version     string `help:"Specify an agent version to run" default:"latest"`
 	ClusterName string `help:"Cluster name to create the agent token on (resolved to UUID)" name:"cluster-name" optional:""`
-	ClusterUUID string `help:"Cluster UUID to create the agent token on (default: the \"Default\" cluster)" name:"cluster-uuid" optional:""`
+	ClusterUUID string `help:"Cluster UUID to create the agent token on (default: the \"Default\" or \"Default cluster\" cluster)" name:"cluster-uuid" optional:""`
 	Queue       string `help:"Self-hosted queue key (default: the cluster's configured default queue)"`
 }
 
@@ -39,8 +39,9 @@ func (r *RunCmd) Help() string {
 
 Downloads the agent binary, creates a cluster agent token, and starts the agent.
 When the agent stops, the token is revoked and temporary files are removed.
-Without a cluster selector, uses the cluster named exactly Default. If it is not
-accessible, lists available clusters and exits. Use --cluster-name or --cluster-uuid
+Without a cluster selector, uses the cluster named exactly Default, or if there
+is none, Default cluster. If neither is accessible, lists available clusters and
+exits. Use --cluster-name or --cluster-uuid
 to select a different cluster.
 Use --queue with an exact self-hosted queue key, or omit it to use the cluster's
 configured default queue, not necessarily the queue named "default". If no default
