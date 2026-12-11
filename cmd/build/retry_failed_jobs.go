@@ -129,8 +129,7 @@ func (c *RetryFailedJobsCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags)
 	if failureTypes == "" {
 		failureTypes = "all retryable failure types"
 	}
-	confirmed, err := bkIO.Confirm(f, fmt.Sprintf("Queue retries for %s/%s/%d (%s)? Not limited to infrastructure failures; may repeat side effects, including deployments", bld.Organization, bld.Pipeline, bld.BuildNumber, failureTypes))
-	if err != nil || !confirmed {
+	if err := bkIO.Confirm(f, fmt.Sprintf("Queue retries for %s/%s/%d (%s)? Not limited to infrastructure failures; may repeat side effects, including deployments", bld.Organization, bld.Pipeline, bld.BuildNumber, failureTypes)); err != nil {
 		return err
 	}
 
