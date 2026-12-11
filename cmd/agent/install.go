@@ -26,7 +26,7 @@ type InstallCmd struct {
 	Version     string `help:"Specify an agent version to install" default:"latest"`
 	Dest        string `help:"Destination directory for the binary" type:"path"`
 	ClusterName string `help:"Cluster name to create the agent token on (resolved to UUID)" name:"cluster-name" optional:""`
-	ClusterUUID string `help:"Cluster UUID to create the agent token on (default: the \"Default\" cluster)" name:"cluster-uuid" optional:""`
+	ClusterUUID string `help:"Cluster UUID to create the agent token on (default: the \"Default\" or \"Default cluster\" cluster)" name:"cluster-uuid" optional:""`
 	Queue       string `help:"Self-hosted queue key (default: the cluster's configured default queue)"`
 	NoToken     bool   `help:"Skip creating an agent token and config file" name:"no-token"`
 	ConfigPath  string `help:"Path to write the agent config file" type:"path"`
@@ -47,9 +47,10 @@ func (i *InstallCmd) Validate() error {
 func (i *InstallCmd) Help() string {
 	return `Install the buildkite-agent binary locally.
 
-By default, this also creates an agent token on the Default cluster and writes
-a minimal config file so the agent is ready to start.
-Use --cluster-name or --cluster-uuid to select a different cluster. If no Default
+By default, this also creates an agent token on the cluster named exactly
+Default, or if there is none, Default cluster, and writes a minimal config file
+so the agent is ready to start.
+Use --cluster-name or --cluster-uuid to select a different cluster. If neither
 cluster is accessible, the command lists available clusters and exits.
 Use --queue with an exact self-hosted queue key, or omit it to use the cluster's
 configured default queue. Hosted queues cannot accept local agents. If queue

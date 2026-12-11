@@ -6,13 +6,20 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	buildkite "github.com/buildkite/go-buildkite/v5"
 )
 
-// FindCluster resolves an explicit UUID or exact name, falling back to "Default".
+// defaultClusterNames are the exact names FindCluster tries, in order, when no
+// cluster is given. Buildkite names the first cluster of a new organization
+// "Default cluster"; "Default" comes first so existing setups do not change.
+var defaultClusterNames = []string{"Default", "Default cluster"}
+
+// FindCluster resolves an explicit UUID or exact name, falling back to the
+// first of defaultClusterNames that exists.
 // UUIDs are passed through without a lookup. Resolution failures list all clusters
 // visible to the caller so they can retry with an explicit selector.
 func FindCluster(ctx context.Context, f *factory.Factory, org, clusterID, clusterName string) (string, error) {
@@ -22,10 +29,6 @@ func FindCluster(ctx context.Context, f *factory.Factory, org, clusterID, cluste
 	if clusterID != "" {
 		return clusterID, nil
 	}
-	if clusterName == "" {
-		clusterName = "Default"
-	}
-
 	var clusters []buildkite.Cluster
 	opts := buildkite.ClustersListOptions{ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}
 	for {
@@ -43,10 +46,20 @@ func FindCluster(ctx context.Context, f *factory.Factory, org, clusterID, cluste
 		return "", fmt.Errorf("no accessible clusters found in organization %q; check your API token permissions and cluster access", org)
 	}
 
+	names := []string{clusterName}
+	if clusterName == "" {
+		names = defaultClusterNames
+	}
 	var matches []buildkite.Cluster
-	for _, c := range clusters {
-		if c.Name == clusterName {
-			matches = append(matches, c)
+	for _, name := range names {
+		clusterName = name
+		for _, c := range clusters {
+			if c.Name == name {
+				matches = append(matches, c)
+			}
+		}
+		if len(matches) > 0 {
+			break
 		}
 	}
 	if len(matches) == 1 {
@@ -63,7 +76,7 @@ func FindCluster(ctx context.Context, f *factory.Factory, org, clusterID, cluste
 	if len(matches) > 1 {
 		fmt.Fprintf(&message, "multiple clusters named %q found in organization %q", clusterName, org)
 	} else {
-		fmt.Fprintf(&message, "no cluster named %q found in organization %q", clusterName, org)
+		fmt.Fprintf(&message, "no cluster named %s found in organization %q", quoteNames(names), org)
 	}
 	message.WriteString("\n\nAvailable clusters:\n")
 	for _, c := range clusters {
@@ -98,4 +111,13 @@ func WriteAgentConfig(path, token, buildPath string, tags []string) error {
 		content += fmt.Sprintf("tags=%q\n", tag)
 	}
 	return os.WriteFile(path, []byte(content), 0o600)
+}
+
+// quoteNames formats names as "A" or "A" or "B".
+func quoteNames(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = strconv.Quote(name)
+	}
+	return strings.Join(quoted, " or ")
 }

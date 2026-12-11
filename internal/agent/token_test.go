@@ -82,13 +82,16 @@ func TestFindCluster(t *testing.T) {
 		{name: "Default fallback", clusters: clusters, wantID: "default-id"},
 		{name: "explicit name overrides Default", clusters: clusters, clusterName: "AWS", wantID: "a-id"},
 		{name: "name with spaces", clusters: []buildkite.Cluster{{ID: "id", Name: "Default cluster"}}, clusterName: "Default cluster", wantID: "id"},
-		{name: "missing Default", clusters: []buildkite.Cluster{{ID: "id", Name: "Default cluster"}}, wantErr: `no cluster named "Default"`},
+		{name: "Default cluster fallback", clusters: []buildkite.Cluster{{ID: "z-id", Name: "Staging"}, {ID: "id", Name: "Default cluster"}}, wantID: "id"},
+		{name: "Default before Default cluster", clusters: []buildkite.Cluster{{ID: "dc-id", Name: "Default cluster"}, {ID: "d-id", Name: "Default"}}, wantID: "d-id"},
+		{name: "missing Default", clusters: []buildkite.Cluster{{ID: "id", Name: "default cluster"}}, wantErr: `no cluster named "Default" or "Default cluster"`},
 		{name: "missing name", clusters: clusters, clusterName: "Missing", wantErr: `no cluster named "Missing"`},
 		{name: "case sensitive", clusters: clusters, clusterName: "default", wantErr: `no cluster named "default"`},
 		{name: "no clusters", wantErr: `no accessible clusters found in organization "test-org"`},
 		{name: "API failure", status: http.StatusForbidden, wantErr: "listing clusters", clusters: clusters},
 		{name: "duplicate names", clusters: []buildkite.Cluster{{ID: "2", Name: "AWS"}, {ID: "1", Name: "AWS"}}, clusterName: "AWS", wantErr: `multiple clusters named "AWS"`},
 		{name: "duplicate Defaults", clusters: []buildkite.Cluster{{ID: "2", Name: "Default"}, {ID: "1", Name: "Default"}}, wantErr: `multiple clusters named "Default"`},
+		{name: "duplicate Default clusters", clusters: []buildkite.Cluster{{ID: "2", Name: "Default cluster"}, {ID: "1", Name: "Default cluster"}}, wantErr: `multiple clusters named "Default cluster"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
