@@ -62,16 +62,24 @@ bk build watch --pipeline my-pipeline
 bk build watch 429 --pipeline my-pipeline --timeout 20m
 ```
 
-`bk build watch` exits with status 0 when the build finishes, also when the
-build fails. To act on the result, check the state of the build after the
-watch:
+The exit status tells you the result, so `bk build watch && ./deploy.sh`
+does not deploy after a build that failed:
+
+- `0`: the build passed, or a block step stopped it. A build that waits on
+  a block step has not finished.
+- `13`: the build finished and did not pass. Its state is `failed`,
+  `canceled`, `skipped`, or `not_run`.
+- `130`: you pressed Ctrl-C. That stops the watch, not the build.
+
+Other codes that are not zero tell you that the watch did not get a
+result. For example, `bk` could not find the build, the API failed, or
+`--timeout` stopped the watch.
+
+To see why a build did not pass, view it after the watch:
 
 ```sh
 bk build view 429 --pipeline my-pipeline --summary -o json
 ```
-
-Press Ctrl-C to stop the watch. That does not stop the build, and the
-command then exits with a status other than 0.
 
 ## Find what failed
 
