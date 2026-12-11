@@ -50,6 +50,8 @@ func renderSingleClusterDetail(c buildkite.Cluster) string {
 		{"API URL", output.ValueOrDash(c.URL)},
 		{"Queues URL", output.ValueOrDash(c.QueuesURL)},
 		{"Queue URL", output.ValueOrDash(c.DefaultQueueURL)},
+		{"Default Cache Registry UUID", output.ValueOrDash(c.DefaultCacheRegistryUUID)},
+		{"Default Cache Registry URL", output.ValueOrDash(c.DefaultCacheRegistryURL)},
 	}
 
 	if c.CreatedBy.ID != "" {

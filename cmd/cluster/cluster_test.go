@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -8,7 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/buildkite/cli/v3/internal/config"
+	"github.com/buildkite/cli/v3/pkg/cmd/factory"
+	"github.com/buildkite/cli/v3/pkg/output"
 	buildkite "github.com/buildkite/go-buildkite/v5"
+	"github.com/spf13/afero"
 )
 
 func TestListClusters(t *testing.T) {
@@ -62,6 +67,54 @@ func TestListClusters(t *testing.T) {
 
 		if result[1].ID != "cluster-2" {
 			t.Errorf("expected ID 'cluster-2', got %q", result[1].ID)
+		}
+	})
+
+	t.Run("keeps default cache registry fields in structured output", func(t *testing.T) {
+		t.Parallel()
+
+		const (
+			registryUUID = "b3a1e9f2-7c4d-4f1a-9e6c-2d8a5f7b1c3d"
+			registryURL  = "https://api.buildkite.com/v2/organizations/acme/clusters/cluster-1/cache-registries/b3a1e9f2-7c4d-4f1a-9e6c-2d8a5f7b1c3d"
+		)
+
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`[{"id":"cluster-1","name":"Production","default_cache_registry_uuid":"` + registryUUID + `","default_cache_registry_url":"` + registryURL + `"}]`))
+		}))
+		defer s.Close()
+
+		client, err := buildkite.NewOpts(buildkite.WithBaseURL(s.URL))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := &factory.Factory{Config: config.New(afero.NewMemMapFs(), nil), RestAPIClient: client, Quiet: true}
+
+		clusters, err := listClusters(context.Background(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var jsonOut bytes.Buffer
+		if err := output.Write(&jsonOut, clusters, output.FormatJSON); err != nil {
+			t.Fatal(err)
+		}
+		var decoded []map[string]any
+		if err := json.Unmarshal(jsonOut.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if len(decoded) != 1 || decoded[0]["default_cache_registry_uuid"] != registryUUID || decoded[0]["default_cache_registry_url"] != registryURL {
+			t.Errorf("JSON output lost the default cache registry fields:\n%s", jsonOut.String())
+		}
+
+		var yamlOut bytes.Buffer
+		if err := output.Write(&yamlOut, clusters, output.FormatYAML); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{registryUUID, registryURL} {
+			if !strings.Contains(yamlOut.String(), want) {
+				t.Errorf("YAML output does not contain %q:\n%s", want, yamlOut.String())
+			}
 		}
 	})
 
@@ -366,6 +419,11 @@ func TestUpdateCmdValidate(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name:    "only default-cache-registry-uuid",
+			cmd:     UpdateCmd{ClusterUUID: "cluster-1", DefaultCacheRegistryUUID: "registry-123"},
+			wantErr: false,
+		},
+		{
 			name:    "multiple fields",
 			cmd:     UpdateCmd{ClusterUUID: "cluster-1", Name: "New Name", Description: "New desc", Color: "#00FF00"},
 			wantErr: false,
@@ -384,18 +442,34 @@ func TestUpdateCmdValidate(t *testing.T) {
 	}
 }
 
+func TestUpdateCmdClusterUpdate(t *testing.T) {
+	t.Parallel()
+
+	cmd := UpdateCmd{ClusterUUID: "cluster-1", DefaultCacheRegistryUUID: "registry-123"}
+	body, err := json.Marshal(cmd.clusterUpdate())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := string(body), `{"default_cache_registry_uuid":"registry-123"}`; got != want {
+		t.Errorf("request body = %s, want %s", got, want)
+	}
+}
+
 func TestRenderClusterText(t *testing.T) {
 	t.Parallel()
 
 	ts := buildkite.Timestamp{}
 	cluster := buildkite.Cluster{
-		ID:          "cluster-123",
-		GraphQLID:   "graphql-123",
-		Name:        "Production",
-		Description: "Production cluster",
-		Color:       "#FF0000",
-		Emoji:       ":rocket:",
-		WebURL:      "https://buildkite.com/orgs/test-org/clusters/cluster-123",
+		ID:                       "cluster-123",
+		GraphQLID:                "graphql-123",
+		Name:                     "Production",
+		Description:              "Production cluster",
+		Color:                    "#FF0000",
+		Emoji:                    ":rocket:",
+		WebURL:                   "https://buildkite.com/orgs/test-org/clusters/cluster-123",
+		DefaultCacheRegistryUUID: "registry-123",
+		DefaultCacheRegistryURL:  "https://api.example/cache-registry",
 		CreatedBy: buildkite.ClusterCreator{
 			ID:   "user-1",
 			Name: "Test User",
@@ -412,6 +486,10 @@ func TestRenderClusterText(t *testing.T) {
 		"#FF0000",
 		":rocket:",
 		"Test User",
+		"Default Cache Registry UUID",
+		"registry-123",
+		"Default Cache Registry URL",
+		"https://api.example/cache-registry",
 	}
 
 	for _, expected := range expectedStrings {
