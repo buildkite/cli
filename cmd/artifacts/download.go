@@ -40,6 +40,9 @@ Use this command to download artifacts from a build.
 If no artifact ID is provided, all artifacts for the build (or job) will be downloaded.
 Artifact IDs can be found using "bk artifacts list".
 
+When several artifacts have the same path, for example one from each parallel
+job, each of them is saved in a folder named after its artifact ID.
+
 Examples:
   # Download all artifacts from the most recent build on the current branch
   $ bk artifacts download
@@ -183,20 +186,36 @@ func (c *DownloadCmd) downloadAll(ctx context.Context, f *factory.Factory, org, 
 		return "", err
 	}
 
+	// Parallel jobs often upload the same path. Like `bk build download`,
+	// keep every file: save each artifact whose path is shared under a
+	// folder named after its artifact ID. Paths that differ only in case
+	// count as shared, because they collide on macOS and Windows.
+	pathCounts := make(map[string]int, len(artifacts))
+	for _, a := range artifacts {
+		pathCounts[strings.ToLower(artifact.LocalPath(a.Path))]++
+	}
+
 	for i := range artifacts {
 		a := &artifacts[i]
+		var sub string
+		if pathCounts[strings.ToLower(artifact.LocalPath(a.Path))] > 1 {
+			sub = a.ID
+			if err := os.MkdirAll(filepath.Join(directory, sub), os.ModePerm); err != nil {
+				return "", err
+			}
+		}
 		programstatus.Report(ansi.ProgramStatus{
 			State:       ansi.ProgramStateWorking,
 			Progress:    i * 100 / len(artifacts),
 			HasProgress: true,
 			Message:     fmt.Sprintf("Downloading artifact %d of %d", i+1, len(artifacts)),
 		})
-		path, err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, directory, a.Path)
+		path, err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, filepath.Join(directory, sub), a.Path)
 		if err != nil {
 			return "", err
 		}
 
-		fmt.Printf("Downloaded: %s\n", filepath.ToSlash(path))
+		fmt.Printf("Downloaded: %s\n", filepath.ToSlash(filepath.Join(sub, path)))
 	}
 
 	fmt.Printf("Downloaded %d artifacts to: %s\n", len(artifacts), directory)
