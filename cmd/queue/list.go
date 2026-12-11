@@ -56,8 +56,8 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 	f.NoPager = f.NoPager || globals.DisablePager()
 
 	if err := validation.ValidateConfiguration(f.Config, kongCtx.Command()); err != nil {
@@ -69,7 +69,7 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var queues []buildkite.ClusterQueue
+	queues := []buildkite.ClusterQueue{}
 	page := 1
 	var previousFirstQueueID string
 

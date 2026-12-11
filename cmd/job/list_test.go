@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Khan/genqlient/graphql"
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/config"
 	bkGraphQL "github.com/buildkite/cli/v3/internal/graphql"
@@ -219,22 +219,7 @@ func TestBuildJobListFetchesAllPagesBeforeClientFilteringAndOrdering(t *testing.
 	var restRequests int
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			var request struct {
-				OperationName string `json:"operationName"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Fatalf("decode GraphQL request: %v", err)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			switch request.OperationName {
-			case "FindClusters":
-				_, _ = w.Write([]byte(`{"data":{"organization":{"clusters":{"edges":[{"node":{"id":"cluster-id","name":"Test"}}],"pageInfo":{"hasNextPage":false}}}}}`))
-			case "FindQueuesForCluster":
-				_, _ = w.Write([]byte(`{"data":{"node":{"__typename":"Cluster","id":"cluster-id","name":"Test","queues":{"edges":[{"node":{"id":"test-queue-id","key":"test"}}],"pageInfo":{"hasNextPage":false}}}}}`))
-			default:
-				t.Fatalf("unexpected GraphQL operation %q", request.OperationName)
-			}
+		if serveClusterLookup(w, r, "test") {
 			return
 		}
 
@@ -248,7 +233,6 @@ func TestBuildJobListFetchesAllPagesBeforeClientFilteringAndOrdering(t *testing.
 	t.Cleanup(server.Close)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
 	opts := jobListOptions{pipeline: "my-app", build: "429", queue: "test", duration: ">1m", orderBy: "duration", limit: 1}
 	listOpts, err := jobListOptionsFromFlags(&opts)
 	if err != nil {
@@ -272,6 +256,54 @@ func TestBuildJobListFetchesAllPagesBeforeClientFilteringAndOrdering(t *testing.
 	}
 	if len(jobs) != 1 || jobs[0].ID != "long" {
 		t.Fatalf("jobs = %#v, want longest matching job", jobs)
+	}
+}
+
+func TestLookupQueuesPagesClustersAndQueues(t *testing.T) {
+	// Two pages of clusters and two pages of queues per cluster. The key
+	// matches regardless of case, and only matching queues come back.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		next := func() {
+			w.Header().Set("Link", `<`+r.URL.Path+`?page=2&per_page=100>; rel="next"`)
+		}
+		page2 := r.URL.Query().Get("page") == "2"
+		switch r.URL.Path {
+		case "/v2/organizations/test-org/clusters":
+			if !page2 {
+				next()
+				_, _ = w.Write([]byte(`[{"id":"c1","name":"One"}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":"c2","name":"Two"}]`))
+		case "/v2/organizations/test-org/clusters/c1/queues", "/v2/organizations/test-org/clusters/c2/queues":
+			cluster := strings.Split(r.URL.Path, "/")[5]
+			if !page2 {
+				next()
+				_, _ = w.Write([]byte(`[{"id":"` + cluster + `-other","key":"other"}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"id":"` + cluster + `-deploy","graphql_id":"gql-` + cluster + `","key":"Deploy"}]`))
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	f := newJobListTestFactory(t, server.URL, nil)
+	queues, err := lookupQueues(context.Background(), f.RestAPIClient, "test-org", "deploy")
+	if err != nil {
+		t.Fatalf("lookupQueues() error = %v", err)
+	}
+
+	var got []string
+	for _, q := range queues {
+		got = append(got, q.ID+"/"+q.GraphQLID)
+	}
+	sort.Strings(got)
+	if fmt.Sprint(got) != "[c1-deploy/gql-c1 c2-deploy/gql-c2]" {
+		t.Fatalf("queues = %v, want the deploy queue from both clusters", got)
 	}
 }
 
@@ -526,18 +558,18 @@ func TestGraphQLStatesFor(t *testing.T) {
 	tests := []struct {
 		name      string
 		states    []string
-		want      []bkGraphQL.JobStates
+		want      []string
 		wantExact bool
 	}{
 		{name: "empty", states: nil, want: nil, wantExact: true},
-		{name: "running", states: []string{"running"}, want: []bkGraphQL.JobStates{"RUNNING"}, wantExact: true},
-		{name: "mixed case", states: []string{"ScHeDuLeD"}, want: []bkGraphQL.JobStates{"SCHEDULED"}, wantExact: true},
-		{name: "distinct states are not collapsed", states: []string{"assigned", "accepted"}, want: []bkGraphQL.JobStates{"ASSIGNED", "ACCEPTED"}, wantExact: true},
-		{name: "states with no generated constant still map", states: []string{"platform_limited"}, want: []bkGraphQL.JobStates{"PLATFORM_LIMITED"}, wantExact: true},
-		{name: "passed narrows to finished", states: []string{"passed"}, want: []bkGraphQL.JobStates{"FINISHED"}, wantExact: false},
-		{name: "failed narrows to finished", states: []string{"failed"}, want: []bkGraphQL.JobStates{"FINISHED"}, wantExact: false},
-		{name: "passed and failed dedupe", states: []string{"passed", "failed"}, want: []bkGraphQL.JobStates{"FINISHED"}, wantExact: false},
-		{name: "one inexact state taints the set", states: []string{"running", "passed"}, want: []bkGraphQL.JobStates{"RUNNING", "FINISHED"}, wantExact: false},
+		{name: "running", states: []string{"running"}, want: []string{"RUNNING"}, wantExact: true},
+		{name: "mixed case", states: []string{"ScHeDuLeD"}, want: []string{"SCHEDULED"}, wantExact: true},
+		{name: "distinct states are not collapsed", states: []string{"assigned", "accepted"}, want: []string{"ASSIGNED", "ACCEPTED"}, wantExact: true},
+		{name: "states with no generated constant still map", states: []string{"platform_limited"}, want: []string{"PLATFORM_LIMITED"}, wantExact: true},
+		{name: "passed narrows to finished", states: []string{"passed"}, want: []string{"FINISHED"}, wantExact: false},
+		{name: "failed narrows to finished", states: []string{"failed"}, want: []string{"FINISHED"}, wantExact: false},
+		{name: "passed and failed dedupe", states: []string{"passed", "failed"}, want: []string{"FINISHED"}, wantExact: false},
+		{name: "one inexact state taints the set", states: []string{"running", "passed"}, want: []string{"RUNNING", "FINISHED"}, wantExact: false},
 	}
 
 	for _, tt := range tests {
@@ -581,11 +613,30 @@ func TestMapGraphQLStateKeepsDistinctStates(t *testing.T) {
 	}
 }
 
+// serveClusterLookup answers the REST cluster and queue lookup with one
+// cluster holding one queue with the given key. It reports whether it
+// handled the request.
+func serveClusterLookup(w http.ResponseWriter, r *http.Request, queueKey string) bool {
+	w.Header().Set("Content-Type", "application/json")
+	switch r.URL.Path {
+	case "/v2/organizations/test-org/clusters":
+		_, _ = w.Write([]byte(`[{"id":"cluster-uuid","graphql_id":"cluster-graphql-id","name":"Test"}]`))
+	case "/v2/organizations/test-org/clusters/cluster-uuid/queues":
+		_, _ = w.Write([]byte(`[{"id":"test-queue-id","graphql_id":"test-queue-graphql-id","key":"` + queueKey + `"}]`))
+	default:
+		return false
+	}
+	return true
+}
+
 // jobListGraphQLServer serves the cluster/queue lookup plus one page of jobs,
 // recording the variables each job query was called with.
 func jobListGraphQLServer(t *testing.T, jobs string, calls *[]map[string]any) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveClusterLookup(w, r, "packages-on-origin") {
+			return
+		}
 		var request struct {
 			OperationName string         `json:"operationName"`
 			Variables     map[string]any `json:"variables"`
@@ -595,10 +646,6 @@ func jobListGraphQLServer(t *testing.T, jobs string, calls *[]map[string]any) *h
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch request.OperationName {
-		case "FindClusters":
-			_, _ = w.Write([]byte(`{"data":{"organization":{"clusters":{"edges":[{"node":{"id":"cluster-id","name":"Test"}}],"pageInfo":{"hasNextPage":false}}}}}`))
-		case "FindQueuesForCluster":
-			_, _ = w.Write([]byte(`{"data":{"node":{"__typename":"Cluster","id":"cluster-id","name":"Test","queues":{"edges":[{"node":{"id":"test-queue-id","key":"packages-on-origin"}}],"pageInfo":{"hasNextPage":false}}}}}`))
 		case "ListJobsByQueue", "ListJobsByAgentQueryRules":
 			*calls = append(*calls, request.Variables)
 			_, _ = w.Write([]byte(`{"data":{"organization":{"jobs":{"edges":` + jobs + `,"pageInfo":{"hasNextPage":false}}}}}`))
@@ -619,7 +666,7 @@ func TestQueueJobListOutputsPublicUUID(t *testing.T) {
 			page := `[{"node":{"__typename":"JobTypeCommand","id":"graphql-node-id","uuid":"` + uuid + `","state":"RUNNING","agent":{"id":"graphql-agent-id","uuid":"` + agentUUID + `","name":"test-agent"}}}]`
 			server := jobListGraphQLServer(t, page, &calls)
 			f := newJobListTestFactory(t, server.URL, nil)
-			f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+			f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 			jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", jobListOptions{queue: queue, limit: 1})
 			if err != nil {
@@ -648,13 +695,38 @@ func TestQueueJobListOutputsPublicUUID(t *testing.T) {
 	}
 }
 
+func TestQueueJobListKeepsNonCommandJobsAsUnknown(t *testing.T) {
+	// The jobs connection also returns block, wait and trigger jobs, which
+	// carry no command fields.
+	for _, queue := range []string{"packages-on-origin", "unclustered-queue"} {
+		t.Run(queue, func(t *testing.T) {
+			var calls []map[string]any
+			page := `[{"node":{"__typename":"JobTypeBlock"}},{"node":{"__typename":"JobTypeCommand","uuid":"uuid-1","state":"FINISHED","exitStatus":"0","command":"make"}}]`
+			server := jobListGraphQLServer(t, page, &calls)
+			f := newJobListTestFactory(t, server.URL, nil)
+			f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
+
+			jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", jobListOptions{queue: queue, limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs) != 2 || jobs[0].ID != "unknown" || jobs[0].State != "unknown" {
+				t.Fatalf("jobs = %#v, want an unknown row first", jobs)
+			}
+			if jobs[1].ID != "uuid-1" || jobs[1].State != "passed" || jobs[1].Command != "make" {
+				t.Fatalf("command job = %#v, want uuid-1, passed, make", jobs[1])
+			}
+		})
+	}
+}
+
 func TestQueueJobListSendsStateFilterToServer(t *testing.T) {
 	var calls []map[string]any
 	page := `[{"node":{"__typename":"JobTypeCommand","id":"job-1","uuid":"uuid-1","state":"RUNNING"}}]`
 	server := jobListGraphQLServer(t, page, &calls)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "packages-on-origin", state: []string{"running"}, limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -664,6 +736,9 @@ func TestQueueJobListSendsStateFilterToServer(t *testing.T) {
 
 	if len(calls) != 1 {
 		t.Fatalf("job queries = %d, want a single page", len(calls))
+	}
+	if fmt.Sprint(calls[0]["clusterQueue"]) != "[test-queue-graphql-id]" {
+		t.Fatalf("clusterQueue = %v, want the queue's GraphQL ID", calls[0]["clusterQueue"])
 	}
 	got, ok := calls[0]["state"]
 	if !ok {
@@ -697,7 +772,7 @@ func TestQueueJobListSendsCreationWindowToServer(t *testing.T) {
 				var calls []map[string]any
 				server := jobListGraphQLServer(t, `[]`, &calls)
 				f := newJobListTestFactory(t, server.URL, nil)
-				f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+				f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 				before := time.Now()
 				opts := jobListOptions{queue: queue, since: tt.since, until: tt.until, limit: 100}
@@ -741,6 +816,9 @@ func TestQueueJobListStopsPagingWhenServerFiltersState(t *testing.T) {
 	// busy queue with few running jobs used to page forever chasing --limit.
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveClusterLookup(w, r, "packages-on-origin") {
+			return
+		}
 		var request struct {
 			OperationName string         `json:"operationName"`
 			Variables     map[string]any `json:"variables"`
@@ -750,10 +828,6 @@ func TestQueueJobListStopsPagingWhenServerFiltersState(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch request.OperationName {
-		case "FindClusters":
-			_, _ = w.Write([]byte(`{"data":{"organization":{"clusters":{"edges":[{"node":{"id":"cluster-id","name":"Test"}}],"pageInfo":{"hasNextPage":false}}}}}`))
-		case "FindQueuesForCluster":
-			_, _ = w.Write([]byte(`{"data":{"node":{"__typename":"Cluster","id":"cluster-id","name":"Test","queues":{"edges":[{"node":{"id":"test-queue-id","key":"packages-on-origin"}}],"pageInfo":{"hasNextPage":false}}}}}`))
 		case "ListJobsByQueue":
 			calls++
 			if calls > 50 {
@@ -776,7 +850,7 @@ func TestQueueJobListStopsPagingWhenServerFiltersState(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "packages-on-origin", state: []string{"running"}, limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -803,7 +877,7 @@ func TestQueueJobListKeepsClientFilterForPassed(t *testing.T) {
 	server := jobListGraphQLServer(t, page, &calls)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "packages-on-origin", state: []string{"passed"}, limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -824,6 +898,9 @@ func TestQueueJobListBoundsPagingForClientSideFilters(t *testing.T) {
 	// rather than walk the whole queue.
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveClusterLookup(w, r, "busy") {
+			return
+		}
 		var request struct {
 			OperationName string `json:"operationName"`
 		}
@@ -832,10 +909,6 @@ func TestQueueJobListBoundsPagingForClientSideFilters(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch request.OperationName {
-		case "FindClusters":
-			_, _ = w.Write([]byte(`{"data":{"organization":{"clusters":{"edges":[{"node":{"id":"cluster-id","name":"Test"}}],"pageInfo":{"hasNextPage":false}}}}}`))
-		case "FindQueuesForCluster":
-			_, _ = w.Write([]byte(`{"data":{"node":{"__typename":"Cluster","id":"cluster-id","name":"Test","queues":{"edges":[{"node":{"id":"test-queue-id","key":"busy"}}],"pageInfo":{"hasNextPage":false}}}}}`))
 		case "ListJobsByQueue":
 			calls++
 			if calls > maxClientFilterPages*2 {
@@ -850,7 +923,7 @@ func TestQueueJobListBoundsPagingForClientSideFilters(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "busy", duration: ">10m", limit: 100}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)
@@ -870,6 +943,9 @@ func TestQueueJobListDoesNotBoundPagingWhenServerFiltersEverything(t *testing.T)
 	// No client-side filter left, so the pager runs until it has --limit jobs.
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveClusterLookup(w, r, "busy") {
+			return
+		}
 		var request struct {
 			OperationName string `json:"operationName"`
 		}
@@ -878,10 +954,6 @@ func TestQueueJobListDoesNotBoundPagingWhenServerFiltersEverything(t *testing.T)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch request.OperationName {
-		case "FindClusters":
-			_, _ = w.Write([]byte(`{"data":{"organization":{"clusters":{"edges":[{"node":{"id":"cluster-id","name":"Test"}}],"pageInfo":{"hasNextPage":false}}}}}`))
-		case "FindQueuesForCluster":
-			_, _ = w.Write([]byte(`{"data":{"node":{"__typename":"Cluster","id":"cluster-id","name":"Test","queues":{"edges":[{"node":{"id":"test-queue-id","key":"busy"}}],"pageInfo":{"hasNextPage":false}}}}}`))
 		case "ListJobsByQueue":
 			calls++
 			_, _ = w.Write([]byte(`{"data":{"organization":{"jobs":{"edges":[{"node":{"__typename":"JobTypeCommand","id":"job","uuid":"uuid","state":"RUNNING"}}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}}}`))
@@ -892,7 +964,7 @@ func TestQueueJobListDoesNotBoundPagingWhenServerFiltersEverything(t *testing.T)
 	t.Cleanup(server.Close)
 
 	f := newJobListTestFactory(t, server.URL, nil)
-	f.GraphQLClient = graphql.NewClient(server.URL, server.Client())
+	f.GraphQLClient = bkGraphQL.NewClient(server.URL, server.Client())
 
 	opts := jobListOptions{queue: "busy", state: []string{"running"}, limit: 25}
 	jobs, err := fetchJobsWithQueueFilter(context.Background(), f, "test-org", opts)

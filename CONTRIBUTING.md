@@ -15,7 +15,7 @@ To get started with contributing, please follow these steps:
    * Format the code with `mise run format`.
    * Lint with `mise run lint`.
    * Make sure the tests pass with `mise run test`.
-   * Run `mise run generate` after GraphQL changes. If you need to refresh `schema.graphql`, set `BUILDKITE_GRAPHQL_TOKEN` first.
+   * To refresh `schema.graphql`, set `BUILDKITE_GRAPHQL_TOKEN` and run `mise run schema`. The tests check every `.graphql` file against it.
 7. Commit your changes and push them to your forked repository.
 8. Submit a pull request with a detailed description of your changes and links to any relevant issues.
 

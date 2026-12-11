@@ -2,7 +2,6 @@ package secret
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -43,8 +42,8 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 	f.NoPager = f.NoPager || globals.DisablePager()
 
 	if err := validation.ValidateConfiguration(f.Config, kongCtx.Command()); err != nil {
@@ -56,7 +55,7 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	var secrets []buildkite.ClusterSecret
+	secrets := []buildkite.ClusterSecret{}
 	if err = bkIO.SpinWhile(f, "Loading secrets", func() error {
 		page := 1
 		for {
@@ -80,10 +79,6 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 		return nil
 	}); err != nil {
 		return fmt.Errorf("error fetching secrets: %v", err)
-	}
-
-	if len(secrets) == 0 {
-		return errors.New("no secrets found for cluster")
 	}
 
 	if format != output.FormatText {

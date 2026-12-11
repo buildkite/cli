@@ -1,11 +1,3 @@
-mutation InviteUser($organization: ID!, $emails: [String!]!) {
-  organizationInvitationCreate(
-    input: { organizationID: $organization, emails: $emails }
-  ) {
-    clientMutationId
-  }
-}
-
 query FindUserByEmail($organization: ID!, $email: String!) {
   organization(slug: $organization) {
     members(first: 1, email: $email) {

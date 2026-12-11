@@ -77,8 +77,8 @@ func (c *DownloadCmd) run(kongCtx *kong.Context, globals cli.GlobalFlags) (strin
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 
 	if err := validation.ValidateConfiguration(f.Config, kongCtx.Command()); err != nil {
 		return "", err
@@ -221,8 +221,11 @@ func download(ctx context.Context, bld *build.Build, artifactsPath, artifactsSta
 			// Keep the historical flat layout: build-<uuid>/artifact-<id>-<filename>.
 			// This is UX-observable and separate from `bk artifacts download`,
 			// which mirrors the artifact's own directory structure.
-			dest := filepath.Join(directory, fmt.Sprintf("artifact-%s-%s", a.ID, a.Filename))
-			return artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, dest)
+			// Filename comes from the build, so keep only its last part;
+			// otherwise "x/../<name>" could overwrite another file here.
+			name := fmt.Sprintf("artifact-%s-%s", a.ID, filepath.Base(filepath.FromSlash(a.Filename)))
+			_, err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, directory, name)
+			return err
 		})
 	}
 

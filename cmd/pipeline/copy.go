@@ -117,8 +117,8 @@ func (c *CopyCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 
 	if err := validation.ValidateConfigurationForOrg(f.Config, kongCtx.Command(), c.Org); err != nil {
 		return err

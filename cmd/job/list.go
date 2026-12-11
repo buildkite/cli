@@ -2,6 +2,7 @@ package job
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"io"
 	"os"
@@ -10,10 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Khan/genqlient/graphql"
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
-	bkGraphQL "github.com/buildkite/cli/v3/internal/graphql"
 	bkIO "github.com/buildkite/cli/v3/internal/io"
 	"github.com/buildkite/cli/v3/internal/pipeline"
 	pipelineResolver "github.com/buildkite/cli/v3/internal/pipeline/resolver"
@@ -152,8 +151,8 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 	f.NoPager = f.NoPager || globals.DisablePager()
 
 	if err := validation.ValidateConfigurationForOrg(f.Config, kongCtx.Command(), org); err != nil {
@@ -249,9 +248,13 @@ func fetchJobList(ctx context.Context, f *factory.Factory, org string, opts jobL
 
 		var queueIDs []string
 		if opts.queue != "" {
-			queueIDs, err = lookupQueueIDs(ctx, f, resolvedPipeline.Org, opts.queue)
+			queues, err := lookupQueues(ctx, f.RestAPIClient, resolvedPipeline.Org, opts.queue)
 			if err != nil {
 				return nil, nil, nil, err
+			}
+			// REST jobs carry the queue's UUID in cluster_queue_id.
+			for _, q := range queues {
+				queueIDs = append(queueIDs, q.ID)
 			}
 		}
 
@@ -408,7 +411,7 @@ func fetchJobs(ctx context.Context, f *factory.Factory, org string, opts jobList
 // queueJobFilter holds the filters the queue job queries apply on the server.
 // A nil time leaves that side of the creation window open.
 type queueJobFilter struct {
-	states      []bkGraphQL.JobStates
+	states      []string
 	createdFrom *time.Time
 	createdTo   *time.Time
 }
@@ -475,9 +478,15 @@ func listJobsWithPagination(ctx context.Context, f *factory.Factory, org string,
 }
 
 func fetchJobsWithQueueFilter(ctx context.Context, f *factory.Factory, org string, opts jobListOptions) ([]buildkite.Job, error) {
-	queueIDs, err := lookupQueueIDs(ctx, f, org, opts.queue)
+	queues, err := lookupQueues(ctx, f.RestAPIClient, org, opts.queue)
 	if err != nil {
 		return nil, err
+	}
+
+	// The GraphQL jobs query filters by the queue's GraphQL ID.
+	var queueIDs []string
+	for _, q := range queues {
+		queueIDs = append(queueIDs, q.GraphQLID)
 	}
 
 	if len(queueIDs) == 0 {
@@ -491,59 +500,44 @@ func fetchJobsWithQueueFilter(ctx context.Context, f *factory.Factory, org strin
 
 const maxConcurrentRequests = 10 // Balance between performance and API rate limits
 
-type ClusterInfo struct {
-	ID   string
-	Name string
-}
-
-func lookupQueueIDs(ctx context.Context, f *factory.Factory, org, queueName string) ([]string, error) {
-	clusters, err := fetchAllClusters(ctx, f.GraphQLClient, org)
+// lookupQueues returns the cluster queues in org whose key matches queueName,
+// ignoring case. Queue names are not unique across clusters.
+func lookupQueues(ctx context.Context, client *buildkite.Client, org, queueName string) ([]buildkite.ClusterQueue, error) {
+	clusters, err := fetchAllClusters(ctx, client, org)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch clusters: %w", err)
+		return nil, fmt.Errorf("failed to fetch clusters (requires read_clusters): %w", err)
 	}
 
 	if len(clusters) == 0 {
-		return []string{}, nil
+		return nil, nil
 	}
 
-	return fetchQueuesFromClusters(ctx, f.GraphQLClient, clusters, queueName)
+	queues, err := fetchQueuesFromClusters(ctx, client, org, clusters, queueName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch cluster queues (requires read_clusters): %w", err)
+	}
+	return queues, nil
 }
 
-func fetchAllClusters(ctx context.Context, client graphql.Client, org string) ([]ClusterInfo, error) {
-	var allClusters []ClusterInfo
-	var cursor *string
+func fetchAllClusters(ctx context.Context, client *buildkite.Client, org string) ([]buildkite.Cluster, error) {
+	var allClusters []buildkite.Cluster
+	opts := buildkite.ClustersListOptions{ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}
 
 	for {
-		resp, err := bkGraphQL.FindClusters(ctx, client, org, cursor)
+		clusters, resp, err := client.Clusters.List(ctx, org, &opts)
 		if err != nil {
 			return nil, err
 		}
-
-		if resp.Organization == nil || resp.Organization.Clusters == nil {
-			break
+		allClusters = append(allClusters, clusters...)
+		if resp.NextPage == 0 {
+			return allClusters, nil
 		}
-
-		for _, edge := range resp.Organization.Clusters.Edges {
-			if edge.Node != nil {
-				allClusters = append(allClusters, ClusterInfo{
-					ID:   edge.Node.Id,
-					Name: edge.Node.Name,
-				})
-			}
-		}
-
-		if resp.Organization.Clusters.PageInfo != nil && resp.Organization.Clusters.PageInfo.HasNextPage {
-			cursor = resp.Organization.Clusters.PageInfo.EndCursor
-		} else {
-			break
-		}
+		opts.Page = resp.NextPage
 	}
-
-	return allClusters, nil
 }
 
-func fetchQueuesFromClusters(ctx context.Context, client graphql.Client, clusters []ClusterInfo, queueName string) ([]string, error) {
-	resultChan := make(chan []string, len(clusters))
+func fetchQueuesFromClusters(ctx context.Context, client *buildkite.Client, org string, clusters []buildkite.Cluster, queueName string) ([]buildkite.ClusterQueue, error) {
+	resultChan := make(chan []buildkite.ClusterQueue, len(clusters))
 	errorChan := make(chan error, len(clusters))
 	semaphore := make(chan struct{}, maxConcurrentRequests)
 
@@ -551,29 +545,29 @@ func fetchQueuesFromClusters(ctx context.Context, client graphql.Client, cluster
 
 	for _, cluster := range clusters {
 		wg.Add(1)
-		go func(c ClusterInfo) {
+		go func(c buildkite.Cluster) {
 			defer wg.Done()
 
 			semaphore <- struct{}{}
 			defer func() { <-semaphore }()
-			queueIDs, err := fetchQueuesForCluster(ctx, client, c.ID, queueName)
+			queues, err := fetchQueuesForCluster(ctx, client, org, c.ID, queueName)
 			if err != nil {
 				errorChan <- fmt.Errorf("cluster %s: %w", c.Name, err)
 				return
 			}
 
-			resultChan <- queueIDs
+			resultChan <- queues
 		}(cluster)
 	}
 
-	var allQueueIDs []string
+	var allQueues []buildkite.ClusterQueue
 	var results int
 	expectedResults := len(clusters)
 
 	for results < expectedResults {
 		select {
-		case queueIDs := <-resultChan:
-			allQueueIDs = append(allQueueIDs, queueIDs...)
+		case queues := <-resultChan:
+			allQueues = append(allQueues, queues...)
 			results++
 
 		case err := <-errorChan:
@@ -584,113 +578,101 @@ func fetchQueuesFromClusters(ctx context.Context, client graphql.Client, cluster
 		}
 	}
 
-	return allQueueIDs, nil
+	return allQueues, nil
 }
 
-func fetchQueuesForCluster(ctx context.Context, client graphql.Client, clusterID, queueName string) ([]string, error) {
-	var matchingQueueIDs []string
-	var cursor *string
-	targetLower := strings.ToLower(queueName)
+func fetchQueuesForCluster(ctx context.Context, client *buildkite.Client, org, clusterID, queueName string) ([]buildkite.ClusterQueue, error) {
+	var matching []buildkite.ClusterQueue
+	opts := buildkite.ClusterQueuesListOptions{ListOptions: buildkite.ListOptions{Page: 1, PerPage: 100}}
 
 	for {
-		resp, err := bkGraphQL.FindQueuesForCluster(ctx, client, clusterID, cursor)
+		queues, resp, err := client.ClusterQueues.List(ctx, org, clusterID, &opts)
 		if err != nil {
 			return nil, err
 		}
-
-		if resp.Node == nil {
-			break
-		}
-
-		cluster, ok := (*resp.Node).(*bkGraphQL.FindQueuesForClusterNodeCluster)
-		if !ok || cluster == nil || cluster.Queues == nil {
-			break
-		}
-
-		for _, edge := range cluster.Queues.Edges {
-			if edge.Node != nil && strings.ToLower(edge.Node.Key) == targetLower {
-				matchingQueueIDs = append(matchingQueueIDs, edge.Node.Id)
+		for _, q := range queues {
+			if strings.EqualFold(q.Key, queueName) {
+				matching = append(matching, q)
 			}
 		}
-
-		if cluster.Queues.PageInfo != nil && cluster.Queues.PageInfo.HasNextPage {
-			cursor = cluster.Queues.PageInfo.EndCursor
-		} else {
-			break
+		if resp.NextPage == 0 {
+			return matching, nil
 		}
+		opts.Page = resp.NextPage
 	}
+}
 
-	return matchingQueueIDs, nil
+//go:embed graphql/list_jobs_by_queue.graphql
+var listJobsByQueueQuery string
+
+//go:embed graphql/list_jobs_by_agent_query_rules.graphql
+var listJobsByAgentQueryRulesQuery string
+
+// graphQLJob is a job node from the jobs queries. Only command jobs carry
+// fields; other job types have just __typename.
+type graphQLJob struct {
+	Typename   string     `json:"__typename"`
+	UUID       string     `json:"uuid"`
+	Command    *string    `json:"command"`
+	State      string     `json:"state"`
+	ExitStatus *string    `json:"exitStatus"`
+	URL        string     `json:"url"`
+	StartedAt  *time.Time `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt"`
+	CreatedAt  *time.Time `json:"createdAt"`
+	Agent      *struct {
+		UUID     string   `json:"uuid"`
+		Name     string   `json:"name"`
+		Hostname *string  `json:"hostname"`
+		MetaData []string `json:"metaData"`
+	} `json:"agent"`
 }
 
 func listJobsByClusterQueue(ctx context.Context, f *factory.Factory, org string, queueIDs []string, filter queueJobFilter, cursor *string) ([]buildkite.Job, *string, bool, error) {
-	first := pageSize
-	resp, err := bkGraphQL.ListJobsByQueue(ctx, f.GraphQLClient, org, queueIDs, filter.states, filter.createdFrom, filter.createdTo, &first, cursor)
-	if err != nil {
-		return nil, nil, false, fmt.Errorf("failed to list jobs: %w", err)
-	}
-
-	if resp.Organization == nil || resp.Organization.Jobs == nil {
-		return []buildkite.Job{}, nil, false, nil
-	}
-
-	var jobs []buildkite.Job
-	for _, edge := range resp.Organization.Jobs.Edges {
-		if edge.Node != nil {
-			jobs = append(jobs, convertGraphQLJobToBuildkiteJob(edge.Node))
-		}
-	}
-
-	hasMore := resp.Organization.Jobs.PageInfo != nil && resp.Organization.Jobs.PageInfo.HasNextPage
-	nextCursor := (*string)(nil)
-	if hasMore && resp.Organization.Jobs.PageInfo.EndCursor != nil {
-		nextCursor = resp.Organization.Jobs.PageInfo.EndCursor
-	}
-
-	return jobs, nextCursor, hasMore, nil
-}
-
-func convertGraphQLJobToBuildkiteJob(jobNode *bkGraphQL.ListJobsByQueueOrganizationJobsJobConnectionEdgesJobEdgeNodeJob) buildkite.Job {
-	// Handle the union type - we only care about JobTypeCommand for now
-	switch job := (*jobNode).(type) {
-	case *bkGraphQL.ListJobsByQueueOrganizationJobsJobConnectionEdgesJobEdgeNodeJobTypeCommand:
-		startedAt := convertTimestamp(job.StartedAt)
-		finishedAt := convertTimestamp(job.FinishedAt)
-		createdAt := convertTimestamp(job.CreatedAt)
-		agent := convertAgent(job.Agent)
-
-		// Build label (jobs don't have labels in GraphQL, so we use command or empty)
-		label := derefString(job.Command)
-
-		return buildkite.Job{
-			ID:              job.Uuid,
-			Type:            "script",
-			Name:            job.Uuid, // Use UUID as name
-			Label:           label,
-			Command:         derefString(job.Command),
-			State:           mapGraphQLState(string(job.State), derefString(job.ExitStatus)),
-			WebURL:          job.Url,
-			StartedAt:       startedAt,
-			FinishedAt:      finishedAt,
-			CreatedAt:       createdAt,
-			Agent:           agent,
-			AgentQueryRules: []string{}, // Empty for GraphQL jobs
-		}
-	default:
-		// For non-command jobs, return a minimal job struct
-		return buildkite.Job{
-			ID:    "unknown",
-			Type:  "unknown",
-			State: "unknown",
-		}
-	}
+	variables := jobQueryVariables(org, filter, cursor)
+	variables["clusterQueue"] = queueIDs
+	return queryJobs(ctx, f, listJobsByQueueQuery, variables, []string{})
 }
 
 func listJobsByAgentQueryRules(ctx context.Context, f *factory.Factory, org string, agentQueryRules []string, filter queueJobFilter, cursor *string) ([]buildkite.Job, *string, bool, error) {
-	first := pageSize
+	variables := jobQueryVariables(org, filter, cursor)
+	variables["agentQueryRules"] = agentQueryRules
+	return queryJobs(ctx, f, listJobsByAgentQueryRulesQuery, variables, agentQueryRules)
+}
 
-	resp, err := bkGraphQL.ListJobsByAgentQueryRules(ctx, f.GraphQLClient, org, agentQueryRules, filter.states, filter.createdFrom, filter.createdTo, &first, cursor)
-	if err != nil {
+// jobQueryVariables returns the variables both jobs queries share. An open
+// side of the creation window is left out, not sent as null.
+func jobQueryVariables(org string, filter queueJobFilter, cursor *string) map[string]any {
+	variables := map[string]any{
+		"org":   org,
+		"state": filter.states,
+		"first": pageSize,
+		"after": cursor,
+	}
+	if filter.createdFrom != nil {
+		variables["createdAtFrom"] = filter.createdFrom
+	}
+	if filter.createdTo != nil {
+		variables["createdAtTo"] = filter.createdTo
+	}
+	return variables
+}
+
+func queryJobs(ctx context.Context, f *factory.Factory, query string, variables map[string]any, agentQueryRules []string) ([]buildkite.Job, *string, bool, error) {
+	var resp struct {
+		Organization *struct {
+			Jobs *struct {
+				Edges []struct {
+					Node *graphQLJob `json:"node"`
+				} `json:"edges"`
+				PageInfo *struct {
+					EndCursor   *string `json:"endCursor"`
+					HasNextPage bool    `json:"hasNextPage"`
+				} `json:"pageInfo"`
+			} `json:"jobs"`
+		} `json:"organization"`
+	}
+	if err := f.GraphQLClient.Do(ctx, query, variables, &resp); err != nil {
 		return nil, nil, false, fmt.Errorf("failed to list jobs: %w", err)
 	}
 
@@ -701,60 +683,52 @@ func listJobsByAgentQueryRules(ctx context.Context, f *factory.Factory, org stri
 	var jobs []buildkite.Job
 	for _, edge := range resp.Organization.Jobs.Edges {
 		if edge.Node != nil {
-			jobs = append(jobs, convertGraphQLAgentQueryRulesJobToBuildkiteJob(edge.Node, agentQueryRules))
+			jobs = append(jobs, convertGraphQLJob(*edge.Node, agentQueryRules))
 		}
 	}
 
-	hasMore := resp.Organization.Jobs.PageInfo != nil && resp.Organization.Jobs.PageInfo.HasNextPage
-	nextCursor := (*string)(nil)
-	if hasMore && resp.Organization.Jobs.PageInfo.EndCursor != nil {
-		nextCursor = resp.Organization.Jobs.PageInfo.EndCursor
+	pageInfo := resp.Organization.Jobs.PageInfo
+	hasMore := pageInfo != nil && pageInfo.HasNextPage
+	var nextCursor *string
+	if hasMore {
+		nextCursor = pageInfo.EndCursor
 	}
 	return jobs, nextCursor, hasMore, nil
 }
 
-func convertGraphQLAgentQueryRulesJobToBuildkiteJob(jobNode *bkGraphQL.ListJobsByAgentQueryRulesOrganizationJobsJobConnectionEdgesJobEdgeNodeJob, agentQueryRules []string) buildkite.Job {
-	// Handle the union type - we only care about JobTypeCommand for now
-	var agent buildkite.Agent
-	switch job := (*jobNode).(type) {
-	case *bkGraphQL.ListJobsByAgentQueryRulesOrganizationJobsJobConnectionEdgesJobEdgeNodeJobTypeCommand:
-		startedAt := convertTimestamp(job.StartedAt)
-		finishedAt := convertTimestamp(job.FinishedAt)
-		createdAt := convertTimestamp(job.CreatedAt)
-
-		if job.Agent != nil {
-			agent = buildkite.Agent{
-				ID:       job.Agent.Uuid,
-				Name:     job.Agent.Name,
-				Hostname: derefString(job.Agent.Hostname),
-				Metadata: job.Agent.MetaData,
-			}
-		}
-
-		// Build label (jobs don't have labels in GraphQL, so we use command or empty)
-		label := derefString(job.Command)
-
-		return buildkite.Job{
-			ID:              job.Uuid,
-			Type:            "script",
-			Name:            job.Uuid, // Use UUID as name
-			Label:           label,
-			Command:         derefString(job.Command),
-			State:           mapGraphQLState(string(job.State), derefString(job.ExitStatus)),
-			WebURL:          job.Url,
-			StartedAt:       startedAt,
-			FinishedAt:      finishedAt,
-			CreatedAt:       createdAt,
-			Agent:           agent,
-			AgentQueryRules: agentQueryRules,
-		}
-	default:
-		// For non-command jobs, return a minimal job struct
+func convertGraphQLJob(job graphQLJob, agentQueryRules []string) buildkite.Job {
+	// Only command jobs carry fields; return a placeholder for the rest.
+	if job.Typename != "JobTypeCommand" {
 		return buildkite.Job{
 			ID:    "unknown",
 			Type:  "unknown",
 			State: "unknown",
 		}
+	}
+
+	var agent buildkite.Agent
+	if job.Agent != nil {
+		agent = buildkite.Agent{
+			ID:       job.Agent.UUID,
+			Name:     job.Agent.Name,
+			Hostname: derefString(job.Agent.Hostname),
+			Metadata: job.Agent.MetaData,
+		}
+	}
+
+	return buildkite.Job{
+		ID:              job.UUID,
+		Type:            "script",
+		Name:            job.UUID,                 // Use UUID as name
+		Label:           derefString(job.Command), // GraphQL jobs have no label
+		Command:         derefString(job.Command),
+		State:           mapGraphQLState(job.State, derefString(job.ExitStatus)),
+		WebURL:          job.URL,
+		StartedAt:       convertTimestamp(job.StartedAt),
+		FinishedAt:      convertTimestamp(job.FinishedAt),
+		CreatedAt:       convertTimestamp(job.CreatedAt),
+		Agent:           agent,
+		AgentQueryRules: agentQueryRules,
 	}
 }
 
@@ -763,19 +737,6 @@ func convertTimestamp(t *time.Time) *buildkite.Timestamp {
 		return nil
 	}
 	return &buildkite.Timestamp{Time: *t}
-}
-
-func convertAgent(agentNode *bkGraphQL.ListJobsByQueueOrganizationJobsJobConnectionEdgesJobEdgeNodeJobTypeCommandAgent) buildkite.Agent {
-	if agentNode == nil {
-		return buildkite.Agent{}
-	}
-
-	return buildkite.Agent{
-		ID:       agentNode.Uuid,
-		Name:     agentNode.Name,
-		Hostname: derefString(agentNode.Hostname),
-		Metadata: agentNode.MetaData,
-	}
 }
 
 func derefString(s *string) string {
@@ -800,17 +761,17 @@ func mapGraphQLState(graphqlState, exitStatus string) string {
 }
 
 // --state values with no single JobStates equivalent.
-var inexactGraphQLStates = map[string][]bkGraphQL.JobStates{
-	"passed": {bkGraphQL.JobStatesFinished},
-	"failed": {bkGraphQL.JobStatesFinished},
+var inexactGraphQLStates = map[string][]string{
+	"passed": {"FINISHED"},
+	"failed": {"FINISHED"},
 }
 
 // graphQLStatesFor maps --state values onto JobStates for the server-side
 // filter. The bool reports whether the server alone produces the exact set;
 // passed and failed are both FINISHED, so those still need the client pass.
-func graphQLStatesFor(states []string) ([]bkGraphQL.JobStates, bool) {
-	var mapped []bkGraphQL.JobStates
-	seen := make(map[bkGraphQL.JobStates]struct{}, len(states))
+func graphQLStatesFor(states []string) ([]string, bool) {
+	var mapped []string
+	seen := make(map[string]struct{}, len(states))
 	exact := true
 
 	for _, state := range states {
@@ -821,7 +782,7 @@ func graphQLStatesFor(states []string) ([]bkGraphQL.JobStates, bool) {
 			exact = false
 		} else {
 			// Uppercasing also covers states newer than the vendored schema.
-			candidates = []bkGraphQL.JobStates{bkGraphQL.JobStates(strings.ToUpper(normalized))}
+			candidates = []string{strings.ToUpper(normalized)}
 		}
 
 		for _, candidate := range candidates {

@@ -50,7 +50,7 @@ func List(ctx context.Context, client *buildkite.Client, org, pipeline, build, j
 	if len(paths) == 0 {
 		return listPath(ctx, client, org, pipeline, build, jobUUID, "", state)
 	}
-	var all []buildkite.Artifact
+	all := []buildkite.Artifact{}
 	seen := make(map[string]bool)
 	for _, path := range paths {
 		artifacts, err := listPath(ctx, client, org, pipeline, build, jobUUID, path, state)
@@ -68,7 +68,7 @@ func List(ctx context.Context, client *buildkite.Client, org, pipeline, build, j
 }
 
 func listPath(ctx context.Context, client *buildkite.Client, org, pipeline, build, jobUUID, path, state string) ([]buildkite.Artifact, error) {
-	var all []buildkite.Artifact
+	all := []buildkite.Artifact{}
 	opts := &buildkite.ArtifactListOptions{
 		Path:        path,
 		State:       strings.ToLower(state),

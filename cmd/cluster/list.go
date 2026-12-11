@@ -2,7 +2,6 @@ package cluster
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -43,8 +42,8 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 	f.NoPager = f.NoPager || globals.DisablePager()
 
 	if err := validation.ValidateConfiguration(f.Config, kongCtx.Command()); err != nil {
@@ -85,10 +84,6 @@ func listClusters(ctx context.Context, f *factory.Factory) ([]buildkite.Cluster,
 		return apiErr
 	}); err != nil {
 		return nil, fmt.Errorf("error fetching cluster list: %v", err)
-	}
-
-	if len(clusters) < 1 {
-		return nil, errors.New("no clusters found in organization")
 	}
 
 	clusterList := make([]buildkite.Cluster, len(clusters))

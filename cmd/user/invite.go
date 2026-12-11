@@ -2,12 +2,12 @@ package user
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"sync"
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
-	"github.com/buildkite/cli/v3/internal/graphql"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/buildkite/cli/v3/pkg/cmd/validation"
 )
@@ -34,8 +34,8 @@ func (c *InviteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 
 	if err := validation.ValidateConfiguration(f.Config, kongCtx.Command()); err != nil {
 		return err
@@ -43,13 +43,16 @@ func (c *InviteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 	ctx := context.Background()
 
-	orgID, err := graphql.GetOrganizationID(ctx, f.GraphQLClient, f.Config.OrganizationSlug())
+	org, _, err := f.RestAPIClient.Organizations.Get(ctx, f.Config.OrganizationSlug())
 	if err != nil {
-		return err
+		return fmt.Errorf("error fetching organization (requires read_organizations): %w", err)
 	}
 
-	return createInvite(ctx, f, orgID.Organization.GetId(), c.Emails...)
+	return createInvite(ctx, f, org.GraphQLID, c.Emails...)
 }
+
+//go:embed graphql/invite_user.graphql
+var inviteUserMutation string
 
 func createInvite(ctx context.Context, f *factory.Factory, orgID string, emails ...string) error {
 	if len(emails) == 0 {
@@ -63,7 +66,8 @@ func createInvite(ctx context.Context, f *factory.Factory, orgID string, emails 
 		wg.Add(1)
 		go func(email string) {
 			defer wg.Done()
-			_, err := graphql.InviteUser(ctx, f.GraphQLClient, orgID, []string{email})
+			variables := map[string]any{"organization": orgID, "emails": []string{email}}
+			err := f.GraphQLClient.Do(ctx, inviteUserMutation, variables, nil)
 			if err != nil {
 				errChan <- fmt.Errorf("error creating user invite for %s: %w", email, err)
 			}

@@ -95,8 +95,8 @@ func (c *DownloadCmd) run(kongCtx *kong.Context, globals cli.GlobalFlags) (strin
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 
 	if err := validation.ValidateConfiguration(f.Config, kongCtx.Command()); err != nil {
 		return "", err
@@ -191,12 +191,12 @@ func (c *DownloadCmd) downloadAll(ctx context.Context, f *factory.Factory, org, 
 			HasProgress: true,
 			Message:     fmt.Sprintf("Downloading artifact %d of %d", i+1, len(artifacts)),
 		})
-		destPath := filepath.Join(directory, filepath.FromSlash(a.Path))
-		if err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, destPath); err != nil {
+		path, err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, directory, a.Path)
+		if err != nil {
 			return "", err
 		}
 
-		fmt.Printf("Downloaded: %s\n", a.Path)
+		fmt.Printf("Downloaded: %s\n", filepath.ToSlash(path))
 	}
 
 	fmt.Printf("Downloaded %d artifacts to: %s\n", len(artifacts), directory)
@@ -227,11 +227,7 @@ func findArtifact(ctx context.Context, f *factory.Factory, org, pipeline, build,
 }
 
 func downloadArtifact(ctx context.Context, f *factory.Factory, a *buildkite.Artifact) (string, error) {
-	destPath := filepath.FromSlash(a.Path)
-	if err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, destPath); err != nil {
-		return "", err
-	}
-	return destPath, nil
+	return artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, ".", a.Path)
 }
 
 // writeNoArtifactsMessage prints a "no artifacts" message tailored to the

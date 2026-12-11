@@ -9,7 +9,7 @@ aqua.github_attestations = false
 aqua.slsa = false
 
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 golangci-lint = "2.14.0"
 lefthook = "2.1.10"
 "aqua:mvdan/gofumpt" = "0.11.0"
@@ -46,9 +46,9 @@ run = "go test ./..."
 description = "Run govulncheck against all packages"
 run = "govulncheck ./..."
 
-[tasks.generate]
-description = "Regenerate the GraphQL client code"
-run = "go generate ./cmd/generate"
+[tasks.schema]
+description = "Download the GraphQL schema to schema.graphql"
+run = "go run ./cmd/schema"
 
 [tasks.hooks]
 description = "Install the repository git hooks"
