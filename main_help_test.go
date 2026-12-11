@@ -77,9 +77,9 @@ func TestHelpTopicCommandsParse(t *testing.T) {
 var helpSectionRef = regexp.MustCompile("`bk help ([a-z0-9][a-z0-9-]*) ([a-z0-9][a-z0-9-]*)`")
 
 // topicCommands returns the arguments of each bk command in the sh code
-// blocks of a topic. A command starts a line or a $(...), and ends at a pipe
-// or at the end of the $(...). Other code blocks and other uses of bk fail
-// the test, so that no example escapes the check.
+// blocks of a topic. A command starts a line or a $(...), and ends at a pipe,
+// a redirection, or the end of the $(...). Other code blocks and other uses
+// of bk fail the test, so that no example escapes the check.
 func topicCommands(t *testing.T, body string) [][]string {
 	var commands [][]string
 	inFence, inShell := false, false
@@ -112,6 +112,21 @@ func topicCommands(t *testing.T, body string) [][]string {
 		args, err := shlex.Split(command, true)
 		if err != nil {
 			t.Fatalf("%q: %v", line, err)
+		}
+		// A redirection, such as "< file", is for the shell, not for bk.
+		// Remove each operator with its file and check the other arguments.
+		// shlex does not report quoting, so a quoted "<" or ">" would look
+		// like a redirection and hide the argument after it.
+		for _, quoted := range []string{`"<"`, `">"`, `'<'`, `'>'`} {
+			if strings.Contains(command, quoted) {
+				t.Fatalf("%q: do not use %s as a value; the check reads it as a redirection", line, quoted)
+			}
+		}
+		for i := 0; i < len(args); i++ {
+			if args[i] == "<" || args[i] == ">" {
+				args = append(args[:i], args[min(i+2, len(args)):]...)
+				i--
+			}
 		}
 		commands = append(commands, args)
 	}
