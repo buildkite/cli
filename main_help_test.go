@@ -74,7 +74,7 @@ func TestHelpTopicCommandsParse(t *testing.T) {
 	}
 }
 
-var helpSectionRef = regexp.MustCompile("`bk help ([a-z0-9-]+) ([a-z0-9-]+)`")
+var helpSectionRef = regexp.MustCompile("`bk help ([a-z0-9][a-z0-9-]*) ([a-z0-9][a-z0-9-]*)`")
 
 // topicCommands returns the arguments of each bk command in the sh code
 // blocks of a topic. A command starts a line or a $(...), and ends at a pipe
