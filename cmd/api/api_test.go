@@ -747,6 +747,47 @@ func TestApiPaginateMergesArrayPages(t *testing.T) {
 	}
 }
 
+func TestApiPaginateSendsFieldsInQueryWithGET(t *testing.T) {
+	var methods []string
+	var server *httptest.Server
+	server = setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method+" "+r.URL.RequestURI())
+		if r.URL.Query().Get("page") != "2" {
+			w.Header().Set("Link", `<`+server.URL+r.URL.Path+`?state=running&page=2>; rel="next"`)
+		}
+		_, _ = w.Write([]byte(`[1]`))
+	})
+
+	out, err := runAPI(t, "/builds", "--paginate", "-f", "state=running")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "GET /v2/organizations/test-org/builds?state=running,GET /v2/organizations/test-org/builds?state=running&page=2"
+	if strings.Join(methods, ",") != want || out != "[1,1]" {
+		t.Errorf("requests = %q, stdout = %q, want %q and [1,1]", methods, out, want)
+	}
+}
+
+func TestApiPaginateWritesObjectPagesOnePerLine(t *testing.T) {
+	var server *httptest.Server
+	server = setupAPIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			_, _ = w.Write([]byte(`{"page": 2}`))
+			return
+		}
+		w.Header().Set("Link", `<`+server.URL+r.URL.Path+`?page=2>; rel="next"`)
+		_, _ = w.Write([]byte("{\n  \"page\": 1\n}"))
+	})
+
+	out, err := runAPI(t, "/thing", "--paginate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"page\":1}\n{\"page\":2}"; out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+}
+
 func TestApiWithoutPaginateGetsOnePage(t *testing.T) {
 	requests := paginatedServer(t)
 
@@ -1188,6 +1229,24 @@ func TestApiGraphQLPaginate(t *testing.T) {
 	}
 	if len(*bodies) != 2 || strings.Contains((*bodies)[0], "endCursor\":") || !strings.Contains((*bodies)[1], `"variables":{"endCursor":"c1"}`) {
 		t.Errorf("request bodies = %q, want no cursor, then endCursor c1", *bodies)
+	}
+}
+
+func TestApiGraphQLPaginateWritesPagesOnePerLine(t *testing.T) {
+	pagedGraphQL(t)
+
+	out, err := runAPI(t, "graphql", "--paginate", "-f", "query="+paginatedQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"slug":"a"`) || !strings.Contains(lines[1], `"slug":"c"`) {
+		t.Fatalf("stdout = %q, want one page per line", out)
+	}
+	for _, line := range lines {
+		if !json.Valid([]byte(line)) {
+			t.Errorf("line %q is not valid JSON", line)
+		}
 	}
 }
 
