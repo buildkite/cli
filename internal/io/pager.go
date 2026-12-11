@@ -51,6 +51,11 @@ func Pager(noPager bool, pagerCmd ...string) (w io.Writer, cleanup func() error)
 	}
 
 	cmd := exec.Command(pagerPath, pagerArgs...)
+	// Like git and gh, let less exit at once when output fits on one screen
+	// and leave it on the terminal, unless the user configured less already.
+	if _, ok := os.LookupEnv("LESS"); !ok {
+		cmd.Env = append(os.Environ(), "LESS=FRX")
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
