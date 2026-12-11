@@ -67,8 +67,8 @@ func (c *FlakyTestsCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) erro
 	if err != nil {
 		return err
 	}
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 	f.NoPager = f.NoPager || globals.DisablePager()
 
 	org, err := configuredOrganization(f.Config.OrganizationSlug())

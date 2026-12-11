@@ -40,7 +40,7 @@ func (c *EnvironmentCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) err
 	if err != nil {
 		return err
 	}
-	f.Quiet = globals.IsQuiet()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 
 	organization, err := configuredOrganization(f.Config.OrganizationSlug())
 	if err != nil {

@@ -88,6 +88,58 @@ func TestQueueHostedCreate(t *testing.T) {
 	}
 }
 
+// TestSavedNoInput checks that no_input from the environment or the user
+// config stops a prompt, as --no-input does. The answer "y" on stdin would
+// confirm the deletion if the saved setting were ignored.
+func TestSavedNoInput(t *testing.T) {
+	for _, tt := range []struct{ name, env, config string }{
+		{"environment", "true", ""},
+		{"user config", "", "no_input: true\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			configDir := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", configDir)
+			if tt.config != "" {
+				if err := os.WriteFile(filepath.Join(configDir, "bk.yaml"), []byte(tt.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("BUILDKITE_NO_INPUT", tt.env)
+			t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "acme")
+			t.Setenv("BUILDKITE_API_TOKEN", "test-token")
+			t.Setenv("BK_TELEMETRY", "false")
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer server.Close()
+			t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+
+			stdin, err := os.CreateTemp(t.TempDir(), "stdin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdin.Close()
+			if _, err := stdin.WriteString("y\n"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := stdin.Seek(0, 0); err != nil {
+				t.Fatal(err)
+			}
+			oldStdin := os.Stdin
+			os.Stdin = stdin
+			defer func() { os.Stdin = oldStdin }()
+
+			code, _, stderr := runCLI(t, "queue", "delete", "cluster", "queue")
+			if code == 0 || requests != 0 || !strings.Contains(stderr, "--no-input is set") {
+				t.Fatalf("exit=%d requests=%d stderr=%s", code, requests, stderr)
+			}
+		})
+	}
+}
+
 func TestQueueRecommendations(t *testing.T) {
 	const presets = `[{"key":"macos","hostedAgents":{"instanceShape":"macos-arm64-m4-6x28","macosVersion":"SEQUOIA"}},{"key":"linux-arm64","hostedAgents":{"instanceShape":"linux-arm64-2x4"}}]`
 	for _, tt := range []struct {

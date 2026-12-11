@@ -75,8 +75,8 @@ func (c *FailedTestsCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) err
 	}
 	format := output.ResolveFormat(c.Output, f.Config.OutputFormat())
 	// Pipeline prompts write to stdout, so structured output must not prompt.
-	f.NoInput = globals.DisableInput() || format != output.FormatText
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput() || format != output.FormatText
+	f.Quiet = f.Quiet || globals.IsQuiet()
 	ctx := context.Background()
 	pipelineRes := pipelineResolver.NewAggregateResolver(
 		pipelineResolver.ResolveFromFlag(c.Pipeline, f.Config),
@@ -93,8 +93,8 @@ func (c *FailedTestsCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) err
 			return err
 		}
 	}
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 	f.NoPager = f.NoPager || globals.DisablePager()
 	if err := validation.ValidateConfigurationForOrg(f.Config, kongCtx.Command(), bld.Organization); err != nil {
 		return err

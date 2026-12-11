@@ -76,7 +76,7 @@ func (c *VNCCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	return c.run(ctx, kongCtx.Stdout, globals.IsQuiet(), f.RestAPIClient, organization, browser.OpenURL)
+	return c.run(ctx, kongCtx.Stdout, f.Quiet || globals.IsQuiet(), f.RestAPIClient, organization, browser.OpenURL)
 }
 
 func (c *VNCCmd) run(ctx context.Context, stdout io.Writer, quiet bool, client *buildkite.Client, organization string, openURL func(string) error) error {

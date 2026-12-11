@@ -68,8 +68,8 @@ func (c *PushCmd) run(kongCtx *kong.Context, globals cli.GlobalFlags) (string, e
 	}
 
 	f.SkipConfirm = globals.SkipConfirmation()
-	f.NoInput = globals.DisableInput()
-	f.Quiet = globals.IsQuiet()
+	f.NoInput = f.NoInput || globals.DisableInput()
+	f.Quiet = f.Quiet || globals.IsQuiet()
 
 	err = c.Validate()
 	if err != nil {
