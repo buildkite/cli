@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // Exit codes for different error types
@@ -124,14 +125,12 @@ func (h *Handler) getExitCode(err error) int {
 func (h *Handler) formatError(err error) string {
 	prefix := "Error:"
 
-	if cliErr, ok := err.(*Error); ok {
+	// Use errors.As, not a type assertion: kong.Context.Run wraps the error
+	// of a command with errors.Join.
+	var cliErr *Error
+	if errors.As(err, &cliErr) {
 		// For CLI errors, use the formatted error message
 		var message string
-
-		if cliErr.Category != nil {
-			// Get a more specific prefix based on the error category
-			prefix = h.getCategoryPrefix(cliErr.Category)
-		}
 
 		// If verbose mode is enabled, include more details
 		if h.Verbose {
@@ -142,6 +141,13 @@ func (h *Handler) formatError(err error) string {
 			if len(cliErr.Suggestions) > 0 {
 				message = fmt.Sprintf("%s\nTip: %s", message, cliErr.Suggestions[0])
 			}
+		}
+
+		// Get a more specific prefix based on the error category. It names the
+		// category, so do not also repeat the category at the start of the message.
+		if categoryPrefix := h.getCategoryPrefix(cliErr.Category); categoryPrefix != prefix {
+			prefix = categoryPrefix
+			message = strings.TrimPrefix(message, cliErr.Category.Error()+": ")
 		}
 
 		return fmt.Sprintf("%s %s", prefix, message)

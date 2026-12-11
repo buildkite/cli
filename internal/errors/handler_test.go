@@ -2,6 +2,7 @@ package errors
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -201,6 +202,30 @@ func TestHandler(t *testing.T) {
 		}
 		if !strings.Contains(output, warningMsg) {
 			t.Errorf("Expected output to contain warning message %q, got: %q", warningMsg, output)
+		}
+	})
+
+	t.Run("formats a CLI error that kong wrapped", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			err  error
+			want string
+		}{
+			{
+				err:  NewValidationError(nil, "not in a git repository", "Run this command from inside a git repository"),
+				want: "Validation Error: not in a git repository\nTip: Run this command from inside a git repository",
+			},
+			// A category without its own prefix keeps its name in the message.
+			{
+				err:  NewSnapshotError(nil, "push failed"),
+				want: "Error: snapshot error: push failed",
+			},
+		} {
+			// kong.Context.Run returns errors.Join(runErr, hookErr).
+			if got := stripANSI(MessageForError(errors.Join(tc.err, nil))); got != tc.want {
+				t.Errorf("MessageForError() = %q, want %q", got, tc.want)
+			}
 		}
 	})
 
