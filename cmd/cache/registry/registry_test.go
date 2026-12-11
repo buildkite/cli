@@ -332,11 +332,19 @@ func TestUpdateCmdValidationAndRequest(t *testing.T) {
 func TestDeleteCmdConfirmationAndRequest(t *testing.T) {
 	requests := 0
 	f, _ := testFactory(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		if r.Method != http.MethodDelete || r.URL.Path != registryPath(testRegistryUUID) {
+		if r.URL.Path != registryPath(testRegistryUUID) {
 			t.Errorf("request = %s %s", r.Method, r.URL.Path)
 		}
-		w.WriteHeader(http.StatusNoContent)
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"uuid":%q,"default":false}`, testRegistryUUID)
+		case http.MethodDelete:
+			requests++
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+		}
 	}))
 	cmd := DeleteCmd{ClusterUUID: testClusterUUID, RegistryUUID: testRegistryUUID}
 	var stderr bytes.Buffer
@@ -381,16 +389,20 @@ func TestDeleteCmdConfirmationAndRequest(t *testing.T) {
 	}
 }
 
-func TestDeleteCmdSurfacesDefaultRegistryError(t *testing.T) {
-	f, _ := testFactory(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+func TestDeleteCmdRejectsDefaultRegistryBeforePrompt(t *testing.T) {
+	f, _ := testFactory(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != registryPath(testRegistryUUID) {
+			t.Errorf("request = %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusUnprocessableEntity)
-		fmt.Fprint(w, `{"message":"Cannot destroy default cache registry"}`)
+		fmt.Fprintf(w, `{"uuid":%q,"default":true}`, testRegistryUUID)
 	}))
-	f.SkipConfirm = true
+	// With NoInput set, reaching the prompt fails with a --no-input error.
 	cmd := DeleteCmd{ClusterUUID: testClusterUUID, RegistryUUID: testRegistryUUID}
 	err := cmd.run(context.Background(), f, testOrg, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "error deleting cache registry") || !strings.Contains(err.Error(), "Cannot destroy default cache registry") {
+	if err == nil || !strings.Contains(err.Error(), "is the default cache registry for cluster") || !strings.Contains(err.Error(), "default_cache_registry_uuid") {
 		t.Fatalf("error = %v", err)
 	}
 }
