@@ -24,11 +24,14 @@ func TestHelpTopicCommandsParse(t *testing.T) {
 	}
 	for _, topic := range help.Topics() {
 		t.Run(topic.Name, func(t *testing.T) {
-			// "bk help <name>" shows a topic before a command, so a topic
-			// must not hide a command.
+			// "bk help <name>" shows a topic in place of the help of a
+			// command with the same name, so the topic must link to it.
 			for _, command := range parser.Model.Children {
-				if command.Name == topic.Name || slices.Contains(command.Aliases, topic.Name) {
-					t.Errorf("topic hides the help of command %q", command.Name)
+				if command.Name != topic.Name && !slices.Contains(command.Aliases, topic.Name) {
+					continue
+				}
+				if link := "`bk " + command.Name + " --help`"; !strings.Contains(topic.Body, link) {
+					t.Errorf("topic replaces the help of command %q, so it must link to %s", command.Name, link)
 				}
 			}
 
@@ -42,13 +45,15 @@ func TestHelpTopicCommandsParse(t *testing.T) {
 			}
 
 			// References such as `bk help hosted-queues find-the-cluster` in
-			// the prose must name a section that exists.
+			// the prose must use the full name of a section that exists. Only
+			// a full name always shows the section, because a subcommand comes
+			// before a part of a name.
 			for _, ref := range helpSectionRef.FindAllStringSubmatch(topic.Body, -1) {
 				i := slices.IndexFunc(help.Topics(), func(other help.Topic) bool { return other.Name == ref[1] })
 				if i < 0 {
 					t.Errorf("%s: no topic %q", ref[0], ref[1])
-				} else if _, err := help.Topics()[i].Section(ref[2]); err != nil {
-					t.Errorf("%s: %v", ref[0], err)
+				} else if !slices.ContainsFunc(help.Topics()[i].Sections, func(s help.Section) bool { return s.Name == ref[2] }) {
+					t.Errorf("%s: no section with the full name %q", ref[0], ref[2])
 				}
 			}
 
@@ -120,6 +125,25 @@ func TestHelpCommand(t *testing.T) {
 	code, stdout, stderr := runCLI(t, "help", "hosted-queues")
 	if code != 0 || !strings.HasPrefix(stdout, "# Create and use hosted queues\n") {
 		t.Errorf("help hosted-queues: exit=%d stdout=%.80q stderr=%s", code, stdout, stderr)
+	}
+
+	// A topic replaces the help of the command with its name, but not the
+	// help of its subcommands.
+	code, stdout, stderr = runCLI(t, "help", "auth")
+	if code != 0 || !strings.HasPrefix(stdout, "# Log in and select an organization\n") {
+		t.Errorf("help auth: exit=%d stdout=%.80q stderr=%s", code, stdout, stderr)
+	}
+	// "login" is also a word of the section "check-the-login", and "use"
+	// (an alias of switch) is a word of "use-a-token-in-ci-and-scripts".
+	for args, want := range map[string]string{"auth login": "Usage: bk auth login", "auth use": "Usage: bk auth switch"} {
+		code, stdout, stderr = runCLI(t, append([]string{"help"}, strings.Fields(args)...)...)
+		if code != 0 || !strings.HasPrefix(stdout, want) {
+			t.Errorf("help %s: exit=%d stdout=%.80q stderr=%s", args, code, stdout, stderr)
+		}
+	}
+	code, stdout, stderr = runCLI(t, "help", "auth", "headless")
+	if code != 0 || !strings.HasPrefix(stdout, "## Log in on a headless machine\n") {
+		t.Errorf("help auth headless: exit=%d stdout=%.80q stderr=%s", code, stdout, stderr)
 	}
 
 	code, stdout, stderr = runCLI(t, "help", "queue", "create")

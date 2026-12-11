@@ -159,7 +159,9 @@ type HelpCmd struct {
 
 func (c *HelpCmd) Help() string {
 	return TopicList() + `
-Run "bk help <command>" to show the same help as "bk <command> --help".
+Run "bk help <command>" to show the same help as "bk <command> --help". When a
+topic has the name of a command, "bk help <command>" shows the topic. Run
+"bk <command> --help" to show the flags of the command.
 
 A section name is the heading of the section in lowercase, with hyphens
 between words. One or more whole words of a name are enough when they match
@@ -196,6 +198,19 @@ func (c *HelpCmd) Run(kctx *kong.Context, globals cli.GlobalFlags) error {
 	if len(c.Args) > 0 {
 		for _, topic := range Topics() {
 			if topic.Name == c.Args[0] {
+				// A topic can have the name of a command, such as auth. Then
+				// a subcommand comes before a part of a section name, so
+				// "bk help auth login" shows the help of the login command.
+				// A full section name always shows the section.
+				exact := len(c.Args) == 2 && slices.ContainsFunc(topic.Sections, func(s Section) bool { return s.Name == c.Args[1] })
+				if len(c.Args) > 1 && !exact {
+					if traced, err := kong.Trace(kctx.Kong, c.Args); err == nil && traced.Error == nil {
+						if structured {
+							return fmt.Errorf("--output %s works only with help topics", format)
+						}
+						return traced.PrintUsage(false)
+					}
+				}
 				return showTopic(topic, c.Args[1:], format, globals)
 			}
 		}
