@@ -31,7 +31,7 @@ type WatchCmd struct {
 	BuildNumber string        `arg:"" optional:"" help:"Build number to watch (omit for most recent build)"`
 	Pipeline    string        `help:"The pipeline to use. This can be a {pipeline slug} or in the format {org slug}/{pipeline slug}." short:"p"`
 	Branch      string        `help:"The branch to watch builds for." short:"b"`
-	Interval    int           `help:"Polling interval in seconds" default:"1"`
+	Interval    int           `help:"Polling interval in seconds" default:"10"`
 	Timeout     time.Duration `help:"Maximum time to resolve and watch the build (e.g. 30s, 20m). 0 means no timeout. Timing out does not cancel the build." default:"0"`
 }
 

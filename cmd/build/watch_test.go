@@ -42,6 +42,27 @@ func TestWatchTimeoutParsing(t *testing.T) {
 	}
 }
 
+func TestWatchIntervalParsing(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{name: "default", want: 10},
+		{name: "override", args: []string{"--interval=3"}, want: 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var cmd WatchCmd
+			if _, err := kong.Must(&cmd).Parse(tt.args); err != nil {
+				t.Fatalf("parse error = %v", err)
+			}
+			if cmd.Interval != tt.want {
+				t.Fatalf("interval = %d, want %d", cmd.Interval, tt.want)
+			}
+		})
+	}
+}
+
 func TestWatchTimeout(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
