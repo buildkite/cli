@@ -18,7 +18,7 @@ import (
 )
 
 type ListCmd struct {
-	PerPage int `help:"Number of teams per page" default:"30"`
+	PerPage int `help:"Number of teams per page" default:"100"`
 	Limit   int `help:"Maximum number of teams to return" default:"100"`
 	output.OutputFlags
 }

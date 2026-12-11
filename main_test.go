@@ -494,7 +494,7 @@ func TestCacheRegistryCommandRegistration(t *testing.T) {
 			command: "cache registry list",
 			args:    []string{"cache", "registry", "ls", "cluster-uuid"},
 			assert: func(t *testing.T, cli *CLI) {
-				if cli.Cache.Registry.List.PerPage != 30 || cli.Cache.Registry.List.Limit != 100 {
+				if cli.Cache.Registry.List.PerPage != 100 || cli.Cache.Registry.List.Limit != 100 {
 					t.Fatalf("list defaults = (%d, %d)", cli.Cache.Registry.List.PerPage, cli.Cache.Registry.List.Limit)
 				}
 			},

@@ -30,7 +30,7 @@ type ListCmd struct {
 	Hostname string   `help:"Filter agents by their hostname"`
 	State    string   `help:"Filter agents by state (running, idle, paused)"`
 	Tags     []string `help:"Filter agents by tags"`
-	PerPage  int      `help:"Number of agents per page" default:"30"`
+	PerPage  int      `help:"Number of agents per page" default:"100"`
 	Limit    int      `help:"Maximum number of agents to return" default:"100"`
 	output.OutputFlags
 }
@@ -109,7 +109,7 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 			},
 		}
 
-		pageAgents, _, err := f.RestAPIClient.Agents.List(ctx, f.Config.OrganizationSlug(), &opts)
+		pageAgents, resp, err := f.RestAPIClient.Agents.List(ctx, f.Config.OrganizationSlug(), &opts)
 		if err != nil {
 			return err
 		}
@@ -136,8 +136,9 @@ func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 		// Check if we've hit the limit before fetching more
 		if len(agents) >= c.Limit {
-			// We hit the limit with a full page, so there are likely more results
-			hasMore = true
+			// More results exist if the API has another page or this page
+			// went past the limit.
+			hasMore = resp.NextPage != 0 || len(agents) > c.Limit
 			break
 		}
 

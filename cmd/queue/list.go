@@ -18,7 +18,7 @@ import (
 
 type ListCmd struct {
 	ClusterUUID string `arg:"" help:"Cluster UUID to list queues for" name:"cluster-uuid"`
-	PerPage     int    `help:"Number of queues per page" default:"30"`
+	PerPage     int    `help:"Number of queues per page" default:"100"`
 	Limit       int    `help:"Maximum number of queues to return" default:"100"`
 	output.OutputFlags
 }
