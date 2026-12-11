@@ -46,6 +46,9 @@ var (
 
 	// ErrPreflightUnknown indicates a preflight build returned an unknown result.
 	ErrPreflightUnknown = errors.New("preflight result unknown")
+
+	// ErrBuildFailed indicates a watched build finished and did not pass.
+	ErrBuildFailed = errors.New("build did not pass")
 )
 
 // Error represents a CLI error with context
@@ -241,6 +244,11 @@ func NewPreflightUnknownError(err error, details string, suggestions ...string) 
 	return NewError(err, ErrPreflightUnknown, details, suggestions...)
 }
 
+// NewBuildFailedError creates a new error for a watched build that finished and did not pass.
+func NewBuildFailedError(err error, details string, suggestions ...string) error {
+	return NewError(err, ErrBuildFailed, details, suggestions...)
+}
+
 // IsNotFound returns true if the error indicates a resource was not found
 func IsNotFound(err error) bool {
 	return errors.Is(err, ErrResourceNotFound)
@@ -289,6 +297,11 @@ func IsPreflightIncomplete(err error) bool {
 // IsPreflightUnknown returns true if the error indicates an unknown preflight result.
 func IsPreflightUnknown(err error) bool {
 	return errors.Is(err, ErrPreflightUnknown)
+}
+
+// IsBuildFailed returns true if the error indicates a watched build finished and did not pass.
+func IsBuildFailed(err error) bool {
+	return errors.Is(err, ErrBuildFailed)
 }
 
 // IsUserAborted returns true if the error indicates the user aborted the operation

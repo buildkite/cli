@@ -44,6 +44,9 @@ func (c *WatchCmd) Validate() error {
 
 func (c *WatchCmd) Help() string {
 	return `
+Exits with status 13 when the build finishes and did not pass. A build that
+waits on a block step stops the watch with status 0.
+
 Examples:
   # Watch the most recent build for the current branch
   $ bk build watch --pipeline my-pipeline
@@ -134,7 +137,7 @@ func (c *WatchCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 	interval := time.Duration(c.Interval) * time.Second
 
-	_, err = watch.WatchBuild(ctx, f.RestAPIClient, bld.Organization, bld.Pipeline, bld.BuildNumber, interval, func(b buildkite.Build) error {
+	finalBuild, err := watch.WatchBuild(ctx, f.RestAPIClient, bld.Organization, bld.Pipeline, bld.BuildNumber, interval, func(b buildkite.Build) error {
 		b.Jobs = watchJobs(b.Jobs)
 		programstatus.Report(watchStatus(bld.Pipeline, b))
 		summary := shared.BuildSummaryWithJobs(&b, bld.Organization, bld.Pipeline)
@@ -153,8 +156,18 @@ func (c *WatchCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 		// Exit as if interrupted so "bk build watch && deploy" does not deploy.
 		return bkErrors.NewUserAbortedError(err, "build watch canceled by user")
 	}
+	if err != nil {
+		return err
+	}
 
-	return err
+	// Exit with an error when the build did not pass, so "bk build watch &&
+	// deploy" does not deploy. A build that waits on a block step has not
+	// finished, so it does not fail the watch.
+	if state := buildstate.State(finalBuild.State); buildstate.IsTerminal(state) && state != buildstate.Passed {
+		return bkErrors.NewBuildFailedError(nil, fmt.Sprintf("build %d finished with state %s", finalBuild.Number, finalBuild.State))
+	}
+
+	return nil
 }
 
 // watchStoppedStatus describes a watch that ended with err before the build
@@ -169,8 +182,8 @@ func watchStoppedStatus(ctx context.Context, err error) ansi.ProgramStatus {
 }
 
 // watchStatus describes a watched build for the terminal: working with job
-// progress until the build finishes, then done, or error if it failed or was
-// canceled.
+// progress until the build finishes, then done, or error if it finished and
+// did not pass.
 func watchStatus(pipeline string, b buildkite.Build) ansi.ProgramStatus {
 	s := ansi.ProgramStatus{
 		State:   ansi.ProgramStateWorking,
@@ -179,7 +192,7 @@ func watchStatus(pipeline string, b buildkite.Build) ansi.ProgramStatus {
 
 	if b.FinishedAt != nil || buildstate.IsTerminal(buildstate.State(b.State)) {
 		s.State = ansi.ProgramStateDone
-		if b.State == string(buildstate.Failed) || b.State == string(buildstate.Canceled) {
+		if state := buildstate.State(b.State); buildstate.IsTerminal(state) && state != buildstate.Passed {
 			s.State = ansi.ProgramStateError
 		}
 		return s

@@ -269,6 +269,11 @@ func TestHandler(t *testing.T) {
 				err:          NewPreflightUnknownError(fmt.Errorf("unknown"), ""),
 				expectedCode: ExitCodePreflightUnknown,
 			},
+			{
+				name:         "build failed",
+				err:          NewBuildFailedError(nil, "build 1 finished with state failed"),
+				expectedCode: ExitCodeBuildFailed,
+			},
 		}
 
 		for _, tc := range testCases {

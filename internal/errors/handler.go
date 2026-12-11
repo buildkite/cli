@@ -24,6 +24,7 @@ const (
 	ExitCodePreflightIncompleteFailure = 10
 	ExitCodePreflightIncomplete        = 11
 	ExitCodePreflightUnknown           = 12
+	ExitCodeBuildFailed                = 13
 	ExitCodeUserAbortedError           = 130 // Same as Ctrl+C in bash
 )
 
@@ -108,6 +109,8 @@ func (h *Handler) getExitCode(err error) int {
 		return ExitCodePreflightIncomplete
 	case IsPreflightUnknown(err):
 		return ExitCodePreflightUnknown
+	case IsBuildFailed(err):
+		return ExitCodeBuildFailed
 	case IsUserAborted(err):
 		return ExitCodeUserAbortedError
 	case errors.Is(err, ErrInternal):
@@ -171,6 +174,8 @@ func (h *Handler) getCategoryPrefix(category error) string {
 		return "Preflight Incomplete:"
 	case ErrPreflightUnknown:
 		return "Preflight Unknown Result:"
+	case ErrBuildFailed:
+		return "Build Failed:"
 	case ErrUserAborted:
 		return "Aborted:"
 	case ErrInternal:
