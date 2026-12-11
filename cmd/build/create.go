@@ -84,14 +84,11 @@ func (c *CreateCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 		)
 	}
 
-	confirmed, err := bkIO.Confirm(f, fmt.Sprintf("Create new build on %s?", resolvedPipeline.Name))
-	if err != nil {
+	if err := bkIO.Confirm(f, fmt.Sprintf("Create new build on %s?", resolvedPipeline.Name)); err != nil {
+		if bkErrors.IsUserAborted(err) {
+			return err
+		}
 		return bkErrors.NewUserAbortedError(err, "confirmation canceled")
-	}
-
-	if !confirmed {
-		fmt.Println("Build creation canceled")
-		return nil
 	}
 
 	// Process environment variables

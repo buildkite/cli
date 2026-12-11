@@ -46,7 +46,7 @@ func TestRetryFailedJobsCmd(t *testing.T) {
 		{name: "URL target org stored credentials", args: []string{"https://buildkite.com/acme/widgets/builds/42"}, stored: true, count: 1},
 		{name: "zero is still accepted", count: 0},
 		{name: "interactive confirmation JSON", confirm: "yes", noYes: true, count: 3},
-		{name: "declined", confirm: "n", noYes: true, noWrite: true},
+		{name: "declined", confirm: "n", noYes: true, wantError: "canceled", noWrite: true},
 		{name: "no input without authorization", noYes: true, wantError: "--no-input", noWrite: true},
 		{name: "environment no input cross org", envNoInput: true, noYes: true, wantError: "--no-input", noWrite: true},
 		{name: "user configured no input cross org", userNoInput: true, noYes: true, wantError: "--no-input", noWrite: true},
