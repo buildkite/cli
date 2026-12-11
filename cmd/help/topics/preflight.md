@@ -142,12 +142,13 @@ A preflight branch stays on `origin` when you use `--no-watch` or
 `--no-cleanup`, or when the delete fails. It also stays when preflight
 stops with an error while a block step stops the build.
 
-`bk preflight cleanup` finds the builds of the `bk/preflight/` branches in
-one pipeline. It deletes a branch when its build in that pipeline finished,
-or when that pipeline has no build of the branch. It does not delete a
-branch whose build still runs or waits on a block step. Thus, if more than
-one pipeline builds your repository, a running preflight of a different
-pipeline can lose its branch. Give the pipeline that built the branches.
+`bk preflight cleanup` deletes a `bk/preflight/` branch when its build in
+the pipeline finished, or when the branch has no build. It keeps a branch
+that has a build that still runs or waits on a block step. It looks for
+these builds in all the pipelines of the organization that you can see,
+because a push of a preflight branch can also start builds in other
+pipelines of the repository. In other pipelines, a build that waits on a
+block step can look finished, so cleanup can delete its branch.
 
 Show what it deletes before you delete:
 

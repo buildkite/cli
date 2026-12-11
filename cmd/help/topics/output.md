@@ -49,7 +49,10 @@ not wait for an answer. Some `bk build` commands also do not prompt when the
 format is JSON or YAML.
 
 A command that fails exits with a status other than 0 and writes the error
-to stderr. Check the exit status before you read stdout. `bk api` also
+to stderr. Some errors start with their kind, such as `Validation Error:`
+or `API Error:`, and other errors start with `Error:`. A second line that
+starts with `Tip:` can tell you what to do.
+Check the exit status before you read stdout. `bk api` also
 writes the error body from the API to stdout.
 
 ## Call the API directly
