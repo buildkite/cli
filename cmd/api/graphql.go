@@ -83,7 +83,7 @@ func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, h
 	}
 
 	endpoint := f.Config.GetGraphQLEndpoint()
-	out := &output{jq: jq, slurp: c.Slurp, silent: c.Silent}
+	out := &output{jq: jq, slurp: c.Slurp, silent: c.Silent, lines: c.Paginate && !c.Include}
 	cursors := map[string]bool{}
 	for {
 		if query != "" {
@@ -143,7 +143,7 @@ func (c *ApiCmd) runGraphQL(f *factory.Factory, orgSlug string, jq *gojq.Code, h
 				return err
 			}
 			if !c.Silent {
-				if err := writeBody(page); err != nil {
+				if err := out.write(page); err != nil {
 					return err
 				}
 			}
