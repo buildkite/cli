@@ -13,6 +13,7 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
+	bkErrors "github.com/buildkite/cli/v3/internal/errors"
 
 	buildkite "github.com/buildkite/go-buildkite/v5"
 	"github.com/charmbracelet/x/ansi"
@@ -123,6 +124,46 @@ func TestWatchTimeout(t *testing.T) {
 	}
 }
 
+func TestWatchExitStatus(t *testing.T) {
+	finishedAt := &buildkite.Timestamp{Time: time.Now()}
+	for _, tt := range []struct {
+		build   buildkite.Build
+		wantErr bool
+	}{
+		{build: buildkite.Build{Number: 429, State: "passed", FinishedAt: finishedAt}},
+		{build: buildkite.Build{Number: 429, State: "failed", FinishedAt: finishedAt}, wantErr: true},
+		{build: buildkite.Build{Number: 429, State: "canceled", FinishedAt: finishedAt}, wantErr: true},
+		{build: buildkite.Build{Number: 429, State: "not_run", FinishedAt: finishedAt}, wantErr: true},
+		// The API reports a build that waits on a block step as finished.
+		{build: buildkite.Build{Number: 429, State: "blocked", Blocked: true, FinishedAt: finishedAt}},
+	} {
+		t.Run(tt.build.State, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(tt.build)
+			}))
+			defer server.Close()
+			t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+			t.Setenv("BUILDKITE_API_TOKEN", "test-token")
+			t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "acme")
+
+			var cmd WatchCmd
+			ctx, err := kong.Must(&cmd).Parse([]string{"429", "--pipeline=widgets"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = cmd.Run(ctx, cli.Globals{NoInput: true, Quiet: true})
+			want := bkErrors.ExitCodeSuccess
+			if tt.wantErr {
+				want = bkErrors.ExitCodeBuildFailed
+			}
+			if got := bkErrors.GetExitCodeForError(err); got != want {
+				t.Fatalf("exit code = %d (error %v), want %d", got, err, want)
+			}
+		})
+	}
+}
+
 func TestWatchStatus(t *testing.T) {
 	finished := &buildkite.Timestamp{Time: time.Now()}
 	script := func(state string) buildkite.Job { return buildkite.Job{Type: "script", State: state} }
@@ -169,6 +210,11 @@ func TestWatchStatus(t *testing.T) {
 			name:  "failed",
 			build: buildkite.Build{Number: 7, State: "failed", FinishedAt: finished},
 			want:  ansi.ProgramStatus{State: ansi.ProgramStateError, Message: "app #7 failed"},
+		},
+		{
+			name:  "skipped",
+			build: buildkite.Build{Number: 7, State: "skipped", FinishedAt: finished},
+			want:  ansi.ProgramStatus{State: ansi.ProgramStateError, Message: "app #7 skipped"},
 		},
 		{
 			name:  "canceled without finished time",
