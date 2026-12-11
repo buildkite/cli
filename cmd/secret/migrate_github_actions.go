@@ -49,7 +49,7 @@ func (c *MigrateGitHubActionsPrepareCmd) Run(kongCtx *kong.Context, globals cli.
 		organization = f.Config.OrganizationSlug()
 	}
 	migration := newGitHubActionsMigration(f)
-	return migration.prepare(context.Background(), *c, organization, globals.DisableInput())
+	return migration.prepare(context.Background(), *c, organization, f.NoInput || globals.DisableInput())
 }
 
 func (c *MigrateGitHubActionsRunCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {

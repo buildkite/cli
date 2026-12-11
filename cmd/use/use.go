@@ -31,7 +31,7 @@ func (c *UseCmd) Run(globals cli.GlobalFlags) error {
 		return err
 	}
 
-	f.NoInput = globals.DisableInput()
+	f.NoInput = f.NoInput || globals.DisableInput()
 
 	var org *string
 	if c.OrganizationSlug != "" {
