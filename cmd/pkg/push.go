@@ -13,6 +13,7 @@ import (
 	"github.com/buildkite/cli/v3/internal/programstatus"
 	"github.com/buildkite/cli/v3/internal/util"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
+	"github.com/buildkite/cli/v3/pkg/cmd/validation"
 	"github.com/buildkite/go-buildkite/v5"
 )
 
@@ -31,7 +32,7 @@ type PushCmd struct {
 	FilePath      string `xor:"input" help:"Path to the package file to push"`
 	StdinFileName string `xor:"input" help:"The filename to use when reading the package from stdin"`
 	StdInArg      string `arg:"" optional:"" hidden:"" help:"Use '-' as value to pass package via stdin. Required if --stdin-file-name is used."`
-	Web           bool   `short:"w" help:"Open the pipeline in a web browser." `
+	Web           bool   `short:"w" help:"Open the package in a web browser." `
 }
 
 func (c *PushCmd) Help() string {
@@ -49,7 +50,7 @@ Examples:
 	# Push package via stdin
 	$ cat my-package.tar.gz | bk package push my-registry --stdin-file-name my-package.tar.gz - # Pass package via stdin, note hyphen as the argument
 
-	# add -w to open the build in your web browser
+	# add -w to open the package in your web browser
 	$ bk package push my-registry --file-path my-package.tar.gz -w
 `
 }
@@ -70,6 +71,10 @@ func (c *PushCmd) run(kongCtx *kong.Context, globals cli.GlobalFlags) (string, e
 	f.SkipConfirm = globals.SkipConfirmation()
 	f.NoInput = f.NoInput || globals.DisableInput()
 	f.Quiet = f.Quiet || globals.IsQuiet()
+
+	if err := validation.ValidateConfiguration(f.Config, kongCtx.Command()); err != nil {
+		return "", err
+	}
 
 	err = c.Validate()
 	if err != nil {
@@ -112,6 +117,8 @@ func (c *PushCmd) run(kongCtx *kong.Context, globals cli.GlobalFlags) (string, e
 	if err != nil {
 		return "", fmt.Errorf("%w: request to create package failed: %w", ErrAPIError, err)
 	}
+
+	fmt.Fprintln(kongCtx.Stdout, pkg.WebURL)
 
 	return fmt.Sprintf("Pushed %s", packageName), util.OpenInWebBrowser(c.Web, pkg.WebURL)
 }
