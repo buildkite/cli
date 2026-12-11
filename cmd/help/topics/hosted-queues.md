@@ -17,8 +17,9 @@ cluster UUID.
 bk cluster list
 ```
 
-The `ID` column shows the cluster UUID. To use the UUID in a script, get it
-from the JSON output:
+The command prints JSON, unless your config or `BUILDKITE_OUTPUT_FORMAT`
+sets a different output format.
+The `id` field of each cluster is its UUID. To put the UUID in a variable:
 
 ```sh
 CLUSTER=$(bk cluster list -o json | jq -r '.[] | select(.name == "Default cluster") | .id')
@@ -39,10 +40,11 @@ as shown in `bk help hosted-queues find-the-cluster`.
 bk queue recommendations "$CLUSTER"
 ```
 
-Each row shows a queue key, an instance shape and, for macOS, a macOS
-version and an Xcode version. The list shows only hosted starter queues that
-the cluster does not have yet. It is not a list of all instance shapes. An
-empty list means that the cluster already has all the recommended queues.
+Each recommendation has a queue key, an instance shape and, for macOS, a
+macOS version and an Xcode version. To show them as a table, add `-o text`.
+The list shows only hosted starter queues that the cluster does not have
+yet. It is not a list of all instance shapes. An empty list means that the
+cluster already has all the recommended queues.
 
 This command needs the `read_clusters` scope and permission to manage the
 cluster.
@@ -103,7 +105,8 @@ bk job list --queue linux-arm64 --state running
 ```
 
 To connect to a running hosted job, you need the job UUID. Get it from the
-`id` field of the JSON output:
+`id` field of each job in the JSON output. `-o json` keeps the output JSON
+when your config sets a different format:
 
 ```sh
 bk job list --queue linux-arm64 --state running -o json
@@ -121,7 +124,7 @@ bk job vnc 0190046e-e199-453b-a302-a21a4d649d31
 
 Each queue command after `create` needs the cluster UUID and the queue UUID.
 Set `CLUSTER` first, as shown in `bk help hosted-queues find-the-cluster`.
-The `ID` column of the queue list shows the queue UUID:
+The `id` field of each queue in the queue list is its UUID:
 
 ```sh
 bk queue list "$CLUSTER"
