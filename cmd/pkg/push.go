@@ -93,7 +93,10 @@ func (c *PushCmd) run(kongCtx *kong.Context, globals cli.GlobalFlags) (string, e
 		from = file
 	case c.StdinFileName != "":
 		packageName = c.StdinFileName
-		from = os.Stdin
+		// Hide the *os.File type so the client buffers stdin to a file with
+		// this name. Given os.Stdin directly, it uploads as "stdin" and takes
+		// the size from Stat, which is wrong for a pipe.
+		from = struct{ io.Reader }{os.Stdin}
 
 	default:
 		panic("Neither file path nor stdin file name are available, there has been an error in the config validation. Report this to support@buildkite.com")
