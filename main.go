@@ -19,6 +19,7 @@ import (
 	"github.com/buildkite/cli/v3/cmd/cluster"
 	bkConfig "github.com/buildkite/cli/v3/cmd/config"
 	"github.com/buildkite/cli/v3/cmd/configure"
+	"github.com/buildkite/cli/v3/cmd/help"
 	bkInit "github.com/buildkite/cli/v3/cmd/init"
 	"github.com/buildkite/cli/v3/cmd/job"
 	"github.com/buildkite/cli/v3/cmd/maintainer"
@@ -68,6 +69,7 @@ type CLI struct {
 	Team                 TeamCmd                 `cmd:"" help:"Manage organization teams"`
 	Config               bkConfig.ConfigCmd      `cmd:"" help:"Manage CLI configuration"`
 	Configure            ConfigureCmd            `cmd:"" help:"Configure Buildkite API token" hidden:""`
+	HelpTopic            help.HelpCmd            `cmd:"" name:"help" help:"Show a help topic or the help for a command"`
 	Init                 bkInit.InitCmd          `cmd:"" help:"Initialize a pipeline.yaml file"`
 	Job                  JobCmd                  `cmd:"" help:"Manage jobs within a build"`
 	Organization         OrganizationCmd         `cmd:"" help:"Manage organizations" aliases:"org"`
@@ -80,6 +82,11 @@ type CLI struct {
 	Update               updatePkg.UpdateCmd     `cmd:"" help:"Update the installed bk CLI or print update instructions"`
 	Version              VersionCmd              `cmd:"" help:"Print the version of the CLI being used"`
 	Whoami               whoami.WhoAmICmd        `cmd:"" help:"Print the current user and organization" hidden:""`
+}
+
+// Help adds the help topics to the root help.
+func (c *CLI) Help() string {
+	return help.TopicList()
 }
 
 // AfterApply forwards the shared flag to commands whose organization argument
