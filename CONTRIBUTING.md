@@ -64,7 +64,22 @@ Published container images use `cgr.dev/chainguard/static:latest` via GoReleaser
 
 After merge, the [main pipeline](https://buildkite.com/buildkite/buildkite-cli) runs lint, tests, vulnerability checks, release validation, and a snapshot build. Only after all pass does it tag the exact release PR merge commit. That tag automatically starts the existing [release pipeline](https://buildkite.com/buildkite/buildkite-cli-release). It publishes [GitHub releases](https://github.com/buildkite/cli/releases), the `bk@3` formula in `buildkite/homebrew-buildkite`, and `buildkite/cli` on Docker Hub through GoReleaser. The following matrix uploads Debian and RPM packages to `cli-deb` and `cli-rpm` in Buildkite Package Registries. APK files remain GitHub assets; this does not add an Alpine registry channel.
 
-Check both builds, the published notes, and all distribution channels. A GitHub release alone does not mean the package-upload matrix succeeded. Ordinary merges keep `VERSION` unchanged and skip tagging when its remote tag already exists. The initial `VERSION` is the already released `3.69.0`, so introducing this process does not itself release anything.
+Check both builds, the published notes, and all distribution channels. A GitHub release alone does not mean the package-upload matrix succeeded. Ordinary merges keep `VERSION` unchanged and skip tagging when its remote tag already exists. The initial `VERSION` is the already released `3.75.0`, so introducing this process does not itself release anything.
+
+### Recover a partial release
+
+Retry failed publication or package-upload jobs in the original release build.
+Keep the tag, release PR title, label, body, and published artifacts unchanged.
+Do not delete or recreate the tag, or start a fresh build, as the normal recovery procedure.
+Rerunning the main build skips the existing tag and does not resume publication.
+
+Package-upload retries skip files with matching checksum markers in the original build's metadata.
+A fresh build does not retain those markers.
+If an upload might have succeeded without its marker, stop before retrying.
+Compare the registry artifact's SHA-256 checksum with the original build artifact.
+If they match, record `uploaded-<filename>` with that checksum in the original build's metadata before retrying.
+If the artifact is absent, retry the failed job.
+If its state is unknown or its checksum differs, stop and investigate before recovery.
 
 ## Reporting Issues
 

@@ -68,7 +68,7 @@ case "${1:-}" in
       [[ $(buildkite-agent step get state --step "$step") == passed ]] || fail "Prerequisite $step has not passed"
     done
     remote_tags
-    if printf '%s\n' "$tags" | awk '{print $2}' | grep -Fxq "refs/tags/${tag}"; then
+    if printf '%s\n' "$tags" | awk '{print $2}' | grep -Fx "refs/tags/${tag}" >/dev/null; then
       echo "${tag} already exists; not publishing again. Retry failed jobs in its original release build to recover."
       exit 0
     fi
