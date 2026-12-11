@@ -17,6 +17,50 @@ import (
 	oskeyring "github.com/zalando/go-keyring"
 )
 
+func TestCredentialLockRereadsKeychainChangedByAnotherProcess(t *testing.T) {
+	t.Setenv(CredentialStorePathEnv, filepath.Join(t.TempDir(), "private", "credentials.json"))
+	MockForTesting()
+	t.Cleanup(ResetForTesting)
+	kr, _ := NewWithCredentialStore(StoreKeyring)
+	if err := kr.Set("reread-test", "old-access"); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := kr.Get("reread-test"); err != nil || token != "old-access" {
+		t.Fatalf("initial credential = %q, %v", token, err)
+	}
+	if token, err := kr.GetRefreshToken("reread-test"); !errors.Is(err, oskeyring.ErrNotFound) {
+		t.Fatalf("initial refresh token = %q, %v", token, err)
+	}
+
+	// Another process writes the keychain directly, bypassing this process.
+	if err := oskeyring.Set(serviceName, "reread-test", "new-access"); err != nil {
+		t.Fatal(err)
+	}
+	if err := oskeyring.Set(refreshServiceName, "reread-test", "new-refresh"); err != nil {
+		t.Fatal(err)
+	}
+
+	release, err := kr.Lock(context.Background(), "reread-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if token, err := kr.Get("reread-test"); err != nil || token != "new-access" {
+		t.Fatalf("access token under lock = %q, %v", token, err)
+	}
+	if token, err := kr.GetRefreshToken("reread-test"); err != nil || token != "new-refresh" {
+		t.Fatalf("refresh token under lock = %q, %v", token, err)
+	}
+
+	// A writer that skips the lock, such as an older bk, rotates again.
+	if err := oskeyring.Set(refreshServiceName, "reread-test", "rotated-refresh"); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := kr.GetRefreshToken("reread-test"); err != nil || token != "rotated-refresh" {
+		t.Fatalf("refresh token reread under lock = %q, %v", token, err)
+	}
+}
+
 func TestCredentialLockReloadsBackendPreference(t *testing.T) {
 	t.Setenv(CredentialStorePathEnv, filepath.Join(t.TempDir(), "private", "credentials.json"))
 	MockForTesting()
