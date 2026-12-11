@@ -12,6 +12,32 @@ import (
 	git "github.com/go-git/go-git/v5"
 )
 
+func TestInitCreatesPipelineFileWithRepoFileMode(t *testing.T) {
+	root := t.TempDir()
+	// The reference file gets the same umask as the pipeline file.
+	reference := filepath.Join(root, "reference")
+	if err := os.WriteFile(reference, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	cmd := InitCmd{Template: "empty"}
+	ctx := &kong.Context{Kong: &kong.Kong{Stdout: &bytes.Buffer{}}}
+	if err := cmd.Run(ctx, cli.Globals{NoInput: true}); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(filepath.Join(root, ".buildkite", "pipeline.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode().Perm() != want.Mode().Perm() {
+		t.Fatalf("pipeline file mode = %v, want %v", got.Mode().Perm(), want.Mode().Perm())
+	}
+}
+
 func TestInitFromSubdirectory(t *testing.T) {
 	for _, linked := range []bool{false, true} {
 		name := "repository"
