@@ -28,7 +28,7 @@ func IsDownload(ctx context.Context) bool {
 // lead out of dir. An artifact named "../../.zshrc" is written to
 // dir/.zshrc.
 func DownloadToFile(ctx context.Context, client *buildkite.Client, url, dir, name string) (string, error) {
-	rel := localPath(name)
+	rel := LocalPath(name)
 
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -51,9 +51,9 @@ func DownloadToFile(ctx context.Context, client *buildkite.Client, url, dir, nam
 	return rel, err
 }
 
-// localPath turns an artifact path into one relative to the download
+// LocalPath turns an artifact path into one relative to the download
 // directory by dropping any leading "..", "/", or empty parts.
-func localPath(name string) string {
+func LocalPath(name string) string {
 	parts := strings.Split(filepath.Clean(name), string(filepath.Separator))
 	for len(parts) > 0 && (parts[0] == "" || parts[0] == "..") {
 		parts = parts[1:]

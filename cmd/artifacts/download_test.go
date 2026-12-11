@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -328,6 +329,52 @@ func TestDownloadAllMultiplePaths(t *testing.T) {
 		if downloads[body] != 1 {
 			t.Errorf("downloads of %s = %d, want 1", body, downloads[body])
 		}
+	}
+}
+
+// Parallel jobs often upload the same path. Each artifact must keep its own
+// file instead of the last download overwriting the others.
+func TestDownloadAllKeepsArtifactsWithSamePath(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/files/") {
+			fmt.Fprint(w, r.URL.Path)
+			return
+		}
+		writeArtifactsPage(t, w, []buildkite.Artifact{
+			{ID: "art-a", JobID: "job-1", Path: "coverage/report.xml", DownloadURL: server.URL + "/files/a"},
+			{ID: "art-b", JobID: "job-2", Path: "/coverage/report.xml", DownloadURL: server.URL + "/files/b"},
+			{ID: "art-c", JobID: "job-2", Path: "coverage/Report.XML", DownloadURL: server.URL + "/files/c"},
+			{ID: "art-d", JobID: "job-1", Path: "log/build.log", DownloadURL: server.URL + "/files/d"},
+		}, "")
+	}))
+	t.Cleanup(server.Close)
+
+	if _, err := (&DownloadCmd{}).downloadAll(context.Background(), newArtifactsTestFactory(t, server.URL), "acme", "monolith", "429"); err != nil {
+		t.Fatal(err)
+	}
+
+	// "/coverage/report.xml" is written to the same file as
+	// "coverage/report.xml". Paths that differ only in case collide on
+	// macOS and Windows.
+	want := map[string]string{
+		"art-a/coverage/report.xml": "/files/a",
+		"art-b/coverage/report.xml": "/files/b",
+		"art-c/coverage/Report.XML": "/files/c",
+		"log/build.log":             "/files/d",
+	}
+	got := make(map[string]string)
+	_ = filepath.WalkDir("artifacts-build-429", func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			body, _ := os.ReadFile(p)
+			rel, _ := filepath.Rel("artifacts-build-429", p)
+			got[filepath.ToSlash(rel)] = string(body)
+		}
+		return err
+	})
+	if !maps.Equal(got, want) {
+		t.Errorf("downloaded files = %v, want %v", got, want)
 	}
 }
 
