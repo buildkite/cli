@@ -121,8 +121,8 @@ bk maintainer delete "$CLUSTER" "$ASSIGNMENT" --yes
 
 `bk agent run` creates an agent token on a cluster. By default,
 `bk agent install` also creates one. Without a cluster option, they use
-the cluster with the exact name `Default`. The first cluster of a new
-organization has the name `Default cluster`, so give its name or UUID:
+the cluster with the exact name `Default`, or if there is none,
+`Default cluster`. To use a different cluster, give its name or UUID:
 
 ```sh
 bk agent run --cluster-uuid "$CLUSTER" --queue default

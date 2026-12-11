@@ -12,8 +12,9 @@ or create a token. If a cluster name or a queue key does not match, they
 list the possible values and stop.
 
 Without a cluster flag, `bk` uses the cluster with the exact name
-`Default`. The first cluster of a new organization has the name
-`Default cluster`, so give a cluster flag. Use `--cluster-name` with an
+`Default`. If there is none, it uses the cluster with the exact name
+`Default cluster`, which is the name of the first cluster of a new
+organization. To use a different cluster, give `--cluster-name` with an
 exact name, or `--cluster-uuid`. You cannot use both flags.
 
 Without `--queue`, `bk` uses the default queue of the cluster. This queue
