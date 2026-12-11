@@ -13,6 +13,7 @@ import (
 	bkIO "github.com/buildkite/cli/v3/internal/io"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/buildkite/cli/v3/pkg/cmd/validation"
+	buildkite "github.com/buildkite/go-buildkite/v5"
 )
 
 type DeleteCmd struct {
@@ -48,6 +49,20 @@ func (c *DeleteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 }
 
 func (c *DeleteCmd) run(ctx context.Context, f *factory.Factory, org string, writer io.Writer) error {
+	// The API rejects deleting the cluster's default registry, so check first
+	// instead of prompting for a deletion that cannot succeed.
+	var registry buildkite.CacheRegistry
+	if err := bkIO.SpinWhile(f, "Loading cache registry", func() error {
+		var apiErr error
+		registry, _, apiErr = f.RestAPIClient.CacheRegistries.Get(ctx, org, c.ClusterUUID, c.RegistryUUID)
+		return apiErr
+	}); err != nil {
+		return fmt.Errorf("error loading cache registry: %w", err)
+	}
+	if registry.Default {
+		return fmt.Errorf("cannot delete cache registry %s: it is the default cache registry for cluster %s; make another cache registry in the cluster the default (set default_cache_registry_uuid with the REST API's update cluster endpoint), then try again", c.RegistryUUID, c.ClusterUUID)
+	}
+
 	confirmed, err := bkIO.Confirm(f, fmt.Sprintf("Are you sure you want to delete cache registry %s?", c.RegistryUUID))
 	if err != nil {
 		return err
