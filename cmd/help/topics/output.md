@@ -78,7 +78,7 @@ Use `--paginate` to get all pages of a list:
 bk api /pipelines --paginate --jq '.[].slug'
 ```
 
-`bk api --help` shows how to send fields, a request body, and GraphQL
+`bk help api` shows how to send fields, a request body, and GraphQL
 queries.
 
 ## Read job logs as an agent
@@ -122,5 +122,5 @@ bk config set pager "less -RFX"
 ## See also
 
 - `bk help config` for `output_format` and the other settings
-- `bk api --help` for API requests
+- `bk help api` for API requests
 - `bk job log --help` for the flags of `--agent`
