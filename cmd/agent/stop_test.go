@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,6 +45,54 @@ func TestStopCmdHelp(t *testing.T) {
 
 	if !strings.Contains(strings.ToLower(help), "agent") {
 		t.Error("Help text should mention agents")
+	}
+}
+
+func TestAgentIDsToStop(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		args    []string
+		stdin   string
+		want    []string
+		wantErr bool
+	}{
+		{
+			name:  "arguments win over stdin",
+			args:  []string{"agent-arg-1", "agent-arg-2"},
+			stdin: "agent-stdin\n",
+			want:  []string{"agent-arg-1", "agent-arg-2"},
+		},
+		{
+			name:  "stdin is read when no arguments are given",
+			stdin: "agent-stdin-1\n\n  \nagent-stdin-2\n",
+			want:  []string{"agent-stdin-1", "agent-stdin-2"},
+		},
+		{
+			name:    "no arguments and empty stdin",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := agentIDsToStop(tt.args, strings.NewReader(tt.stdin))
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected an error, got %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("agentIDsToStop() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
