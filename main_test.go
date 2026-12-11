@@ -1768,7 +1768,7 @@ func TestApplyExperiments(t *testing.T) {
 		}{
 			{args: []string{"preflight", "--help"}, want: true},
 			{args: []string{"preflight", "-h"}, want: true},
-			{args: []string{"help", "preflight"}, want: true},
+			{args: []string{"help", "preflight"}, want: false},
 			{args: []string{"preflight", "run", "--help"}, want: false},
 		}
 
