@@ -3,7 +3,10 @@ package job
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
@@ -22,6 +25,38 @@ type LogCmd struct {
 	Format       string `help:"Output rendering for --agent: plain or Markdown" name:"format" enum:"plain,markdown" default:"plain"`
 	MaxTokens    int    `help:"Hard ceiling on the estimated token count of --agent output (0 = unlimited)" name:"max-tokens"`
 	NoWindow     bool   `help:"Disable failure-focused windowing in --agent output (keep all lines)" name:"no-window"`
+	Tail         string `help:"Only fetch the last part of the log, by size in bytes, with optional K or M suffix (for example, 500, 64K, or 2M)" name:"tail" placeholder:"SIZE"`
+
+	tailBytes int64
+}
+
+func (c *LogCmd) Validate() error {
+	if c.Tail == "" {
+		return nil
+	}
+	size, err := parseTailSize(c.Tail)
+	if err != nil {
+		return err
+	}
+	c.tailBytes = size
+	return nil
+}
+
+// parseTailSize parses a positive byte count with an optional K or M suffix,
+// using 1024-based multiples like tail -c.
+func parseTailSize(value string) (int64, error) {
+	digits, multiplier := value, int64(1)
+	switch {
+	case strings.HasSuffix(strings.ToUpper(value), "K"):
+		digits, multiplier = value[:len(value)-1], 1024
+	case strings.HasSuffix(strings.ToUpper(value), "M"):
+		digits, multiplier = value[:len(value)-1], 1024*1024
+	}
+	n, err := strconv.ParseInt(digits, 10, 64)
+	if err != nil || n <= 0 || n > math.MaxInt64/multiplier {
+		return 0, fmt.Errorf("invalid --tail size %q: use a positive number of bytes, optionally with a K or M suffix", value)
+	}
+	return n * multiplier, nil
 }
 
 func (c *LogCmd) Help() string {
@@ -29,6 +64,9 @@ func (c *LogCmd) Help() string {
 Examples:
   # Get a job's logs by UUID
   $ bk job log 0190046e-e199-453b-a302-a21a4d649d31
+
+  # Get only the last 64 KiB of a job's log
+  $ bk job log 0190046e-e199-453b-a302-a21a4d649d31 --tail 64K
 
   # Strip timestamp prefixes from output
   $ bk job log 0190046e-e199-453b-a302-a21a4d649d31 --no-timestamps
@@ -65,6 +103,12 @@ func (c *LogCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 	var logContent string
 	if err = bkIO.SpinWhile(f, "Fetching job log", func() error {
+		if c.tailBytes > 0 {
+			tail, apiErr := getJobLogTail(ctx, f.RestAPIClient, organization, c.JobID, c.tailBytes)
+			logContent = tail
+			return apiErr
+		}
+
 		jobLog, apiErr := getJobLog(
 			ctx,
 			f.RestAPIClient,

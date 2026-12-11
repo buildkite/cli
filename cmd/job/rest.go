@@ -1,6 +1,7 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -61,6 +62,30 @@ func getJobLog(ctx context.Context, client *buildkite.Client, organization, jobI
 	}
 
 	return jobLog, nil
+}
+
+// getJobLogTail returns the last size bytes of a job's log using a suffix
+// range request. The API returns the raw stored bytes, so the first line may
+// be partial.
+func getJobLogTail(ctx context.Context, client *buildkite.Client, organization, jobID string, size int64) (string, error) {
+	req, err := client.NewRequest(ctx, http.MethodGet, organizationJobPath(organization, jobID, "log"), nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "text/plain")
+	req.Header.Set("Range", fmt.Sprintf("bytes=-%d", size))
+
+	var body bytes.Buffer
+	resp, err := client.Do(req, &body)
+	if err != nil {
+		// 416 means the log is empty, so there is nothing to tail.
+		if resp != nil && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+			return "", nil
+		}
+		return "", err
+	}
+
+	return body.String(), nil
 }
 
 func createVNCSession(ctx context.Context, client *buildkite.Client, organization, jobID string) (vncSession, error) {
