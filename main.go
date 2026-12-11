@@ -419,14 +419,7 @@ func renderPreflightHelp() (string, error) {
 }
 
 func isPreflightHelpRequest(args []string) bool {
-	switch {
-	case len(args) == 2 && args[0] == "preflight" && (args[1] == "--help" || args[1] == "-h"):
-		return true
-	case len(args) == 2 && args[0] == "help" && args[1] == "preflight":
-		return true
-	default:
-		return false
-	}
+	return len(args) == 2 && args[0] == "preflight" && (args[1] == "--help" || args[1] == "-h")
 }
 
 // applyExperiments toggles visibility of experimental commands based on config.
