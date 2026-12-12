@@ -174,6 +174,35 @@ func TestValidatePipeline(t *testing.T) {
 	}
 }
 
+func TestValidatePipelineYAMLStream(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name        string
+		content     string
+		wantInvalid bool
+	}{
+		{name: "both documents valid", content: "---\nsteps:\n  - command: make test\n---\nsteps:\n  - command: make deploy\n"},
+		{name: "invalid steps in second document", content: "---\nsteps:\n  - command: make test\n---\nsteps: invalid\n", wantInvalid: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "pipeline.yml")
+			if err := os.WriteFile(path, []byte(test.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			err := validatePipelineWithSchema(&stdout, path, gojsonschema.NewBytesLoader(fallbackSchema))
+			if (err != nil) != test.wantInvalid {
+				t.Fatalf("validation error = %v; want invalid=%t; output: %s", err, test.wantInvalid, stdout.String())
+			}
+			if test.wantInvalid && !strings.Contains(stdout.String(), "(document 2)") {
+				t.Fatalf("output did not identify the second document: %s", stdout.String())
+			}
+		})
+	}
+}
+
 func TestFallbackSchema(t *testing.T) {
 	t.Parallel()
 
