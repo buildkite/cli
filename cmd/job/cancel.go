@@ -54,13 +54,8 @@ func (c *CancelCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 		return err
 	}
 
-	confirmed, err := bkIO.Confirm(f, fmt.Sprintf("Cancel job %s", c.JobID))
-	if err != nil {
+	if err := bkIO.Confirm(f, fmt.Sprintf("Cancel job %s", c.JobID)); err != nil {
 		return err
-	}
-
-	if !confirmed {
-		return nil
 	}
 
 	var job buildkite.Job

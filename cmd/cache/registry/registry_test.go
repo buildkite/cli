@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	bkErrors "github.com/buildkite/cli/v3/internal/errors"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/buildkite/cli/v3/pkg/output"
 	buildkite "github.com/buildkite/go-buildkite/v5"
@@ -355,15 +356,18 @@ func TestDeleteCmdConfirmationAndRequest(t *testing.T) {
 	os.Stdin = input
 	t.Cleanup(func() { os.Stdin = originalStdin })
 	f.NoInput = false
-	if err := cmd.run(context.Background(), f, testOrg, &stderr); err != nil {
-		t.Fatal(err)
-	}
+	declineErr := cmd.run(context.Background(), f, testOrg, &stderr)
 	os.Stdin = originalStdin
 	if err := input.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if requests != 0 || !strings.Contains(stderr.String(), "Deletion cancelled") {
-		t.Fatalf("requests = %d, stderr = %q", requests, stderr.String())
+	// A declined confirmation must exit non-zero so scripts can tell
+	// that nothing was deleted.
+	exitCode := 0
+	var handlerOutput bytes.Buffer
+	bkErrors.NewHandler().WithWriter(&handlerOutput).WithExitFunc(func(code int) { exitCode = code }).Handle(declineErr)
+	if requests != 0 || exitCode != bkErrors.ExitCodeUserAbortedError || handlerOutput.String() != "Aborted: canceled\n" {
+		t.Fatalf("requests = %d, exit code = %d, output = %q", requests, exitCode, handlerOutput.String())
 	}
 
 	f.NoInput = true

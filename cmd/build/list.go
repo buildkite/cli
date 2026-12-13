@@ -13,6 +13,7 @@ import (
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
+	bkErrors "github.com/buildkite/cli/v3/internal/errors"
 	bkIO "github.com/buildkite/cli/v3/internal/io"
 	pipelineResolver "github.com/buildkite/cli/v3/internal/pipeline/resolver"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
@@ -299,13 +300,12 @@ func (c *ListCmd) fetchBuilds(ctx context.Context, f *factory.Factory, org strin
 				)
 			}
 
-			confirmed, err := bkIO.Confirm(f, prompt)
-			if err != nil {
+			if err := bkIO.Confirm(f, prompt); err != nil {
+				// Declining to fetch more builds is not an error: show what we have.
+				if bkErrors.IsUserAborted(err) {
+					return allBuilds, nil
+				}
 				return nil, err
-			}
-
-			if !confirmed {
-				return allBuilds, nil
 			}
 
 			filteredSinceConfirm = 0

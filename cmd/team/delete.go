@@ -50,13 +50,8 @@ func (c *DeleteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	confirmed, err := bkIO.Confirm(f, fmt.Sprintf("Are you sure you want to delete team %s?", c.TeamUUID))
-	if err != nil {
+	if err := bkIO.Confirm(f, fmt.Sprintf("Are you sure you want to delete team %s?", c.TeamUUID)); err != nil {
 		return err
-	}
-	if !confirmed {
-		fmt.Fprintln(os.Stderr, "Deletion cancelled.")
-		return nil
 	}
 
 	spinErr := bkIO.SpinWhile(f, "Deleting team", func() error {

@@ -48,12 +48,7 @@ func (c *DeleteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 }
 
 func (c *DeleteCmd) run(ctx context.Context, f *factory.Factory, org string, writer io.Writer) error {
-	confirmed, err := bkIO.Confirm(f, fmt.Sprintf("Are you sure you want to delete cache registry %s?", c.RegistryUUID))
-	if err != nil {
-		return err
-	}
-	if !confirmed {
-		_, err := fmt.Fprintln(writer, "Deletion cancelled.")
+	if err := bkIO.Confirm(f, fmt.Sprintf("Are you sure you want to delete cache registry %s?", c.RegistryUUID)); err != nil {
 		return err
 	}
 
@@ -63,6 +58,6 @@ func (c *DeleteCmd) run(ctx context.Context, f *factory.Factory, org string, wri
 	}); err != nil {
 		return fmt.Errorf("error deleting cache registry: %w", err)
 	}
-	_, err = fmt.Fprintf(writer, "Cache registry %s deleted successfully.\n", c.RegistryUUID)
+	_, err := fmt.Fprintf(writer, "Cache registry %s deleted successfully.\n", c.RegistryUUID)
 	return err
 }

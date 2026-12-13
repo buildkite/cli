@@ -50,13 +50,8 @@ func (c *DeleteCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	confirmed, err := bkIO.Confirm(f, fmt.Sprintf("Are you sure you want to delete cluster %s?", c.ClusterUUID))
-	if err != nil {
+	if err := bkIO.Confirm(f, fmt.Sprintf("Are you sure you want to delete cluster %s?", c.ClusterUUID)); err != nil {
 		return err
-	}
-	if !confirmed {
-		fmt.Fprintln(os.Stderr, "Deletion cancelled.")
-		return nil
 	}
 
 	if err = bkIO.SpinWhile(f, "Deleting cluster", func() error {
