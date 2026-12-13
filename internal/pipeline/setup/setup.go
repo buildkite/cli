@@ -227,7 +227,7 @@ func Ensure(root, template string, interactive bool, out io.Writer) error {
 		return err
 	}
 	// O_EXCL also protects a file created between detection and writing.
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o660)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
