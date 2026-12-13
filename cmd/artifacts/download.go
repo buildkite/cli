@@ -42,6 +42,9 @@ Artifact IDs can be found using "bk artifacts list".
 
 When several artifacts have the same path, for example one from each parallel
 job, each of them is saved in a folder named after its artifact ID.
+When one artifact uses another's file path as a folder, bk saves the file
+in its artifact ID folder. For example, bk saves coverage and coverage/x
+as <artifact-id>/coverage and coverage/x.
 
 Examples:
   # Download all artifacts from the most recent build on the current branch
@@ -191,17 +194,30 @@ func (c *DownloadCmd) downloadAll(ctx context.Context, f *factory.Factory, org, 
 	// folder named after its artifact ID. Paths that differ only in case
 	// count as shared, because they collide on macOS and Windows.
 	pathCounts := make(map[string]int, len(artifacts))
+	idFolders := make(map[string]bool, len(artifacts))
 	for _, a := range artifacts {
-		pathCounts[strings.ToLower(artifact.LocalPath(a.Path))]++
+		idFolders[strings.ToLower(a.ID)] = true
+		path := strings.ToLower(artifact.LocalPath(a.Path))
+		pathCounts[path]++
+		// Count parent folders so only the file that needs the same
+		// path moves to its ID folder.
+		for i, c := range path {
+			if c == filepath.Separator {
+				pathCounts[path[:i]]++
+			}
+		}
 	}
 
 	for i := range artifacts {
 		a := &artifacts[i]
 		// Keep directory as the root that DownloadToFile opens, so it also
 		// refuses a symlink at the ID folder that leads out of it.
-		name := a.Path
-		if local := artifact.LocalPath(a.Path); pathCounts[strings.ToLower(local)] > 1 {
-			name = filepath.Join(a.ID, local)
+		name := artifact.LocalPath(a.Path)
+		pathKey := strings.ToLower(name)
+		// Reserve ID folders so an original path cannot overwrite a moved file.
+		first, _, _ := strings.Cut(pathKey, string(filepath.Separator))
+		if pathCounts[pathKey] > 1 || idFolders[first] {
+			name = filepath.Join(a.ID, name)
 		}
 		programstatus.Report(ansi.ProgramStatus{
 			State:       ansi.ProgramStateWorking,
