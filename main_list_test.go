@@ -8,6 +8,29 @@ import (
 	"testing"
 )
 
+func TestClusterListMaintainers(t *testing.T) {
+	setupListTest(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `[{"maintainers":{
+			"users":[{"actor":{"id":"user-1"}}],
+			"teams":[{"actor":{"id":"team-2"}}]
+		}}]`)
+	}))
+	defer server.Close()
+	t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+
+	for _, format := range []string{"json", "yaml"} {
+		code, stdout, stderr := runCLI(t, "cluster", "list", "--"+format, "--quiet", "--no-pager")
+		if code != 0 {
+			t.Fatalf("%s: exit=%d stderr=%s", format, code, stderr)
+		}
+		if !strings.Contains(stdout, "user-1") || !strings.Contains(stdout, "team-2") {
+			t.Errorf("%s output lost cluster maintainers:\n%s", format, stdout)
+		}
+	}
+}
+
 func TestListEmptyResults(t *testing.T) {
 	for _, command := range []struct {
 		name     string
