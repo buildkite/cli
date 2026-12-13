@@ -878,6 +878,11 @@ func applyClientSideFilters(jobs []buildkite.Job, opts jobListOptions, queueIDs 
 		durationStr := opts.duration
 
 		switch {
+		case strings.HasPrefix(opts.duration, ">="):
+			durationStr = opts.duration[2:]
+		case strings.HasPrefix(opts.duration, "<="):
+			durationOp = "<="
+			durationStr = opts.duration[2:]
 		case strings.HasPrefix(opts.duration, "<"):
 			durationOp = "<"
 			durationStr = opts.duration[1:]
@@ -929,6 +934,10 @@ func applyClientSideFilters(jobs []buildkite.Job, opts jobListOptions, queueIDs 
 				}
 			case ">":
 				if elapsed <= durationThreshold {
+					continue
+				}
+			case "<=":
+				if elapsed > durationThreshold {
 					continue
 				}
 			default:

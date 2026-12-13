@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -551,6 +552,50 @@ func TestFilterJobs(t *testing.T) {
 
 	if len(filtered) != 1 {
 		t.Errorf("Expected 1 job with 'test-queue', got %d", len(filtered))
+	}
+}
+
+func TestFilterJobsByDurationOperator(t *testing.T) {
+	now := time.Now()
+	finishedJob := func(id string, d time.Duration) buildkite.Job {
+		return buildkite.Job{
+			ID:         id,
+			StartedAt:  &buildkite.Timestamp{Time: now.Add(-d)},
+			FinishedAt: &buildkite.Timestamp{Time: now},
+		}
+	}
+	jobs := []buildkite.Job{
+		finishedJob("5m", 5*time.Minute),
+		finishedJob("10m", 10*time.Minute),
+		finishedJob("20m", 20*time.Minute),
+	}
+
+	tests := []struct {
+		duration string
+		want     []string
+	}{
+		{">10m", []string{"20m"}},
+		{">=10m", []string{"10m", "20m"}},
+		{"<10m", []string{"5m"}},
+		{"<=10m", []string{"5m", "10m"}},
+		{"10m", []string{"10m", "20m"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.duration, func(t *testing.T) {
+			filtered, err := applyClientSideFilters(jobs, jobListOptions{duration: tt.duration}, nil)
+			if err != nil {
+				t.Fatalf("applyClientSideFilters(%q) failed: %v", tt.duration, err)
+			}
+
+			got := make([]string, len(filtered))
+			for i, job := range filtered {
+				got[i] = job.ID
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("applyClientSideFilters(%q) = %v, want %v", tt.duration, got, tt.want)
+			}
+		})
 	}
 }
 
