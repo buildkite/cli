@@ -332,9 +332,7 @@ func TestDownloadAllMultiplePaths(t *testing.T) {
 	}
 }
 
-// Parallel jobs often upload the same path. Each artifact must keep its own
-// file instead of the last download overwriting the others.
-func TestDownloadAllKeepsArtifactsWithSamePath(t *testing.T) {
+func TestDownloadAllKeepsArtifactsWithConflictingPaths(t *testing.T) {
 	t.Chdir(t.TempDir())
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -346,6 +344,10 @@ func TestDownloadAllKeepsArtifactsWithSamePath(t *testing.T) {
 			{ID: "art-a", JobID: "job-1", Path: "coverage/report.xml", DownloadURL: server.URL + "/files/a"},
 			{ID: "art-b", JobID: "job-2", Path: "/coverage/report.xml", DownloadURL: server.URL + "/files/b"},
 			{ID: "art-c", JobID: "job-2", Path: "coverage/Report.XML", DownloadURL: server.URL + "/files/c"},
+			{ID: "art-e", Path: "results", DownloadURL: server.URL + "/files/e"},
+			{ID: "art-f", Path: "results/unit/report.xml", DownloadURL: server.URL + "/files/f"},
+			{ID: "art-g", Path: "/Results/Unit", DownloadURL: server.URL + "/files/g"},
+			{ID: "art-h", Path: "art-e/results", DownloadURL: server.URL + "/files/h"},
 			{ID: "art-d", JobID: "job-1", Path: "log/build.log", DownloadURL: server.URL + "/files/d"},
 		}, "")
 	}))
@@ -362,6 +364,10 @@ func TestDownloadAllKeepsArtifactsWithSamePath(t *testing.T) {
 		"art-a/coverage/report.xml": "/files/a",
 		"art-b/coverage/report.xml": "/files/b",
 		"art-c/coverage/Report.XML": "/files/c",
+		"art-e/results":             "/files/e",
+		"results/unit/report.xml":   "/files/f",
+		"art-g/Results/Unit":        "/files/g",
+		"art-h/art-e/results":       "/files/h",
 		"log/build.log":             "/files/d",
 	}
 	got := make(map[string]string)
