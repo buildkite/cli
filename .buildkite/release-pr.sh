@@ -65,7 +65,7 @@ case "${1:-}" in
     [[ "${BUILDKITE_PIPELINE_SLUG:-}" == buildkite-cli && "${BUILDKITE_BRANCH:-}" == main && "${BUILDKITE_PULL_REQUEST:-false}" == false && -z "${BUILDKITE_TAG:-}" ]] || fail "Only non-PR main builds in buildkite-cli can tag releases"
     [[ "${BUILDKITE_COMMIT:-}" == "$commit" ]] || fail "Checkout does not match the build commit"
     for step in lint test vulncheck build release_check; do
-      [[ $(buildkite-agent step get state --step "$step") == passed ]] || fail "Prerequisite $step has not passed"
+      [[ $(buildkite-agent step get outcome --step "$step") == passed ]] || fail "Prerequisite $step has not passed"
     done
     remote_tags
     if printf '%s\n' "$tags" | awk '{print $2}' | grep -Fx "refs/tags/${tag}" >/dev/null; then
@@ -79,6 +79,8 @@ case "${1:-}" in
     ;;
   notes)
     [[ "${BUILDKITE_PIPELINE_SLUG:-}" == buildkite-cli-release && "${BUILDKITE_PULL_REQUEST:-false}" == false && "${BUILDKITE_TAG:-}" == "$tag" ]] || fail "Only version-tag builds in buildkite-cli-release can publish"
+    # The agent may check out the tag build by commit SHA without fetching tags.
+    git fetch --no-tags origin "+refs/tags/${tag}:refs/tags/${tag}"
     [[ "${BUILDKITE_COMMIT:-}" == "$commit" && $(git rev-parse "${tag}^{commit}") == "$commit" ]] || fail "Tag does not match the build commit"
     release_notes "repos/buildkite/cli/commits/${commit}/pulls" > "${2:?Pass a release notes file}"
     ;;

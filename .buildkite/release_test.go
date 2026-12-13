@@ -87,7 +87,8 @@ case "$(basename "$0")" in
     fi ;;
   buildkite-agent)
     case "$1 $2" in
-      'step get') if [[ "$5" == "${FAILED_STEP:-}" ]]; then echo failed; else echo passed; fi ;;
+      'step get') [[ "$3 $4" == 'outcome --step' ]] || exit 99
+        if [[ "$5" == "${FAILED_STEP:-}" ]]; then echo hard_failed; else echo passed; fi ;;
       'oidc request-token') echo synthetic-token ;;
       'meta-data exists') [[ ! -f "$PWD/$3" ]] || exit 0; exit 100 ;;
       'meta-data get') cat "$PWD/$3" ;;
