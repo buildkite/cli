@@ -101,6 +101,9 @@ func ConfigureRun(f *factory.Factory, org string) error {
 	// Use resolved token lookup so keychain-backed entries are detected.
 	existingToken := getTokenForOrg(f, org)
 	if existingToken != "" {
+		if f.GitError != nil {
+			return f.GitError
+		}
 		fmt.Printf("Using existing API token for organization: %s\n", org)
 		return f.Config.SelectOrganization(org, f.GitRepository != nil)
 	}

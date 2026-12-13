@@ -8,7 +8,7 @@ import (
 	"github.com/buildkite/cli/v3/internal/config"
 	bkIO "github.com/buildkite/cli/v3/internal/io"
 	"github.com/buildkite/cli/v3/internal/pipeline/setup"
-	git "github.com/go-git/go-git/v5"
+	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 )
 
 type InitCmd struct {
@@ -16,8 +16,8 @@ type InitCmd struct {
 }
 
 func (c *InitCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
-	repo, err := git.PlainOpenWithOptions(".", &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
-	if err != nil && err != git.ErrRepositoryNotExists {
+	repo, err := factory.OpenRepository()
+	if err != nil {
 		return err
 	}
 	root, err := setup.Root(repo)

@@ -73,12 +73,18 @@ type Config struct {
 	fs        afero.Fs
 	userPath  string
 	localPath string
+	localErr  error
 
 	user  fileConfig
 	local fileConfig
 }
 
 func New(fs afero.Fs, repo *git.Repository) *Config {
+	return NewWithRepository(fs, repo, nil)
+}
+
+// NewWithRepository disables local config when Git cannot identify the worktree.
+func NewWithRepository(fs afero.Fs, repo *git.Repository, repoErr error) *Config {
 	if fs == nil {
 		fs = afero.NewOsFs()
 	}
@@ -94,6 +100,9 @@ func New(fs afero.Fs, repo *git.Repository) *Config {
 	userCfg, userErr := loadFileConfig(fs, userPath)
 	if userErr != nil {
 		fmt.Fprintf(os.Stderr, "warning: failed to read config %s: %v\n", userPath, userErr)
+	}
+	if repoErr != nil {
+		return &Config{fs: fs, userPath: userPath, user: userCfg, localErr: repoErr}
 	}
 
 	localCfg, localErr := loadFileConfig(fs, localPath)
@@ -636,5 +645,8 @@ func (conf *Config) writeUser() error {
 }
 
 func (conf *Config) writeLocal() error {
+	if conf.localErr != nil {
+		return conf.localErr
+	}
 	return writeFileConfig(conf.fs, conf.localPath, conf.local)
 }

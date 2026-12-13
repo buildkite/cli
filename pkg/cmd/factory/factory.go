@@ -25,6 +25,7 @@ var baseUserAgent string
 type Factory struct {
 	Config        *config.Config
 	GitRepository *git.Repository
+	GitError      error
 	HTTPClient    *http.Client
 	GraphQLClient *graphql.Client
 	RestAPIClient *buildkite.Client
@@ -280,14 +281,8 @@ func New(opts ...FactoryOpt) (*Factory, error) {
 		opt(cfg)
 	}
 
-	repo, err := git.PlainOpenWithOptions(".", &git.PlainOpenOptions{DetectDotGit: true, EnableDotGitCommonDir: true})
-	if err != nil {
-		if err == git.ErrRepositoryNotExists {
-			repo = nil
-		}
-	}
-
-	conf := config.New(nil, repo)
+	repo, repoErr := OpenRepository()
+	conf := config.NewWithRepository(nil, repo, repoErr)
 
 	ApplyCredentialStoreFromConfig(conf)
 
@@ -365,6 +360,7 @@ func New(opts ...FactoryOpt) (*Factory, error) {
 	return &Factory{
 		Config:        conf,
 		GitRepository: repo,
+		GitError:      repoErr,
 		HTTPClient:    httpClient,
 		GraphQLClient: graphql.NewClient(conf.GetGraphQLEndpoint(), httpClient),
 		RestAPIClient: buildkiteClient,
