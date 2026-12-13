@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -27,7 +28,8 @@ type StopCmd struct {
 
 func (c *StopCmd) Help() string {
 	return `Instruct one or more agents to stop accepting new build jobs and shut itself down.
-Agents can be supplied as positional arguments or from STDIN, one per line.
+Agents can be supplied as positional arguments or, when none are given, from STDIN,
+one per line.
 
 If the "ORGANIZATION_SLUG/" portion of the "ORGANIZATION_SLUG/UUID" agent argument
 is omitted, it uses the currently selected organization.
@@ -80,36 +82,9 @@ func (c *StopCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 	limit := max(c.Limit, 1)
 
-	var agentIDs []string
-	// this command accepts either input from stdin or positional arguments (not both) in that order
-	// so we need to check if stdin has data for us to read and read that, otherwise use positional args and if
-	// there are none, then we need to error
-	// if stdin has data available, use that
-	if bkIO.HasDataAvailable(os.Stdin) {
-		scanner := bufio.NewScanner(os.Stdin)
-		scanner.Split(bufio.ScanLines)
-		for scanner.Scan() {
-			id := scanner.Text()
-			if strings.TrimSpace(id) != "" {
-				agentIDs = append(agentIDs, id)
-			}
-		}
-
-		if scanner.Err() != nil {
-			return scanner.Err()
-		}
-	} else if len(c.Agents) > 0 {
-		for _, id := range c.Agents {
-			if strings.TrimSpace(id) != "" {
-				agentIDs = append(agentIDs, id)
-			}
-		}
-	} else {
-		return errors.New("must supply agents to stop")
-	}
-
-	if len(agentIDs) == 0 {
-		return errors.New("must supply agents to stop")
+	agentIDs, err := agentIDsToStop(c.Agents, os.Stdin)
+	if err != nil {
+		return err
 	}
 
 	writer := os.Stdout
@@ -222,6 +197,38 @@ func (c *StopCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	}
 
 	return nil
+}
+
+// agentIDsToStop returns the agent IDs given as arguments. It reads IDs
+// from stdin, one per line, only when no arguments are given, so that a
+// non-TTY stdin in CI or a script does not replace the arguments.
+func agentIDsToStop(args []string, stdin io.Reader) ([]string, error) {
+	var agentIDs []string
+	if len(args) > 0 {
+		for _, id := range args {
+			if strings.TrimSpace(id) != "" {
+				agentIDs = append(agentIDs, id)
+			}
+		}
+	} else if bkIO.HasDataAvailable(stdin) {
+		scanner := bufio.NewScanner(stdin)
+		for scanner.Scan() {
+			id := scanner.Text()
+			if strings.TrimSpace(id) != "" {
+				agentIDs = append(agentIDs, id)
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(agentIDs) == 0 {
+		return nil, errors.New("must supply agents to stop")
+	}
+
+	return agentIDs, nil
 }
 
 type stopResult struct {
