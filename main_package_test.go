@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -130,8 +131,19 @@ func TestPackagePushFromStdinPipe(t *testing.T) {
 	os.Stdin = stdin
 	t.Cleanup(func() { os.Stdin = oldStdin; stdin.Close() })
 
+	// A file in the temp directory with the package name must survive the push.
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	sentinel := filepath.Join(tmpDir, "my-package.tar.gz")
+	if err := os.WriteFile(sentinel, []byte("unrelated file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	code, _, stderr := runCLI(t, "package", "push", "my-registry", "--stdin-file-name", "my-package.tar.gz", "-", "--no-input")
 	if code != 0 || uploadedName != "my-package.tar.gz" || uploadedBody != "package contents" {
 		t.Fatalf("exit=%d uploaded name=%q body=%q stderr=%q", code, uploadedName, uploadedBody, stderr)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "unrelated file" {
+		t.Fatalf("file in temp directory changed: content=%q err=%v", got, err)
 	}
 }
