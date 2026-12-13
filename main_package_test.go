@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -81,5 +83,67 @@ func TestPackageRegistryUpdate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPackagePushFromStdinPipe(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "my-org")
+	t.Setenv("BUILDKITE_API_TOKEN", "test-token")
+	t.Setenv("BK_TELEMETRY", "false")
+
+	var uploadedName, uploadedBody string
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/packages/organizations/my-org/registries/my-registry/packages/upload":
+			_, _ = io.WriteString(w, `{"form":{"file_input":"file","method":"POST","url":"`+server.URL+`/s3","data":{"key":"${filename}"}}}`)
+		case "/s3":
+			file, header, err := r.FormFile("file")
+			if err != nil {
+				t.Errorf("reading uploaded file: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			body, _ := io.ReadAll(file)
+			uploadedName, uploadedBody = header.Filename, string(body)
+			w.WriteHeader(http.StatusNoContent)
+		case "/v2/packages/organizations/my-org/registries/my-registry/packages":
+			_, _ = io.WriteString(w, `{"id":"pkg-1"}`)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+
+	stdin, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(writer, "package contents"); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	oldStdin := os.Stdin
+	os.Stdin = stdin
+	t.Cleanup(func() { os.Stdin = oldStdin; stdin.Close() })
+
+	// A file in the temp directory with the package name must survive the push.
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	sentinel := filepath.Join(tmpDir, "my-package.tar.gz")
+	if err := os.WriteFile(sentinel, []byte("unrelated file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, stderr := runCLI(t, "package", "push", "my-registry", "--stdin-file-name", "my-package.tar.gz", "-", "--no-input")
+	if code != 0 || uploadedName != "my-package.tar.gz" || uploadedBody != "package contents" {
+		t.Fatalf("exit=%d uploaded name=%q body=%q stderr=%q", code, uploadedName, uploadedBody, stderr)
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != "unrelated file" {
+		t.Fatalf("file in temp directory changed: content=%q err=%v", got, err)
 	}
 }

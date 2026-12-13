@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
@@ -93,7 +94,30 @@ func (c *PushCmd) run(kongCtx *kong.Context, globals cli.GlobalFlags) (string, e
 		from = file
 	case c.StdinFileName != "":
 		packageName = c.StdinFileName
-		from = os.Stdin
+		// The client names the upload after the file and sizes it with Stat,
+		// so copy stdin to a file with the requested name. Use a new
+		// directory: the client's own buffering of non-file readers removes
+		// <temp dir>/<name>, which can be an unrelated file.
+		dir, err := os.MkdirTemp("", "bk-package-push-")
+		if err != nil {
+			return "", fmt.Errorf("couldn't create temporary directory: %w", err)
+		}
+		defer os.RemoveAll(dir)
+
+		file, err := os.Create(filepath.Join(dir, filepath.Base(c.StdinFileName)))
+		if err != nil {
+			return "", fmt.Errorf("couldn't create temporary file: %w", err)
+		}
+		defer file.Close()
+
+		if _, err := io.Copy(file, os.Stdin); err != nil {
+			return "", fmt.Errorf("couldn't read package from stdin: %w", err)
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return "", fmt.Errorf("couldn't rewind temporary file: %w", err)
+		}
+
+		from = file
 
 	default:
 		panic("Neither file path nor stdin file name are available, there has been an error in the config validation. Report this to support@buildkite.com")
