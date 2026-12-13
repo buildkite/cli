@@ -26,7 +26,7 @@ import (
 
 type ApiCmd struct {
 	Endpoint  string   `arg:"" optional:"" help:"API endpoint to call, or graphql for a GraphQL request"`
-	Method    string   `help:"HTTP method to use (default GET, or POST when a body or fields are given)" short:"X"`
+	Method    string   `help:"HTTP method to use (default GET, or POST when a body, or fields without --paginate, are given)" short:"X"`
 	RawFields []string `help:"Add a string parameter in key=value format" short:"f" name:"raw-field" sep:"none"`
 	Fields    []string `help:"Add a typed parameter in key=value format; true, false, null and integers are converted, @file reads a file, @- reads stdin" short:"F" name:"field" sep:"none"`
 	Headers   []string `help:"Headers to include in the request" short:"H" sep:"none" aliases:"header"`
@@ -57,6 +57,7 @@ The endpoint can contain {org}, which is replaced with the organization slug.
 
 Fields add parameters to the request. For GET requests, and when --input is
 given, fields go in the query string. Otherwise they go in a JSON body.
+With --paginate, the method defaults to GET, so fields go in the query string.
 -f/--raw-field always sends a string. -F/--field converts true, false, null
 and integers, reads @file or @- (stdin), and replaces {org}. Keys can nest:
 "key[sub]=value" sets an object, and "key[]=value" adds to an array.
@@ -74,8 +75,9 @@ code is 1. With --paginate, the query must declare $endCursor and select
 pageInfo { hasNextPage endCursor }. The first pageInfo in the response is
 used, so select it before any nested connections.
 
-With --paginate, pages that are JSON arrays are merged into one array,
-unless --include is given. --jq runs on each page. String results are
+With --paginate and without --include, pages that are JSON arrays are merged
+into one array, and other pages, such as GraphQL pages, are written one JSON
+document per line. --jq runs on each page. String results are
 written without quotes.
 
 Examples:
@@ -278,7 +280,9 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 	method := strings.ToUpper(c.Method)
 	if method == "" {
 		method = http.MethodGet
-		if c.Data != "" || c.Input != "" || len(params) > 0 {
+		// Only GET can paginate, so with --paginate fields go in the query
+		// string, as they do with -X GET.
+		if c.Data != "" || c.Input != "" || (len(params) > 0 && !c.Paginate) {
 			method = http.MethodPost
 		}
 	}
@@ -318,7 +322,8 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 	// With --include, each page is written after its own headers, so array
 	// pages are not merged.
-	out := &output{jq: jq, merge: c.Paginate && !c.Include, slurp: c.Slurp, silent: c.Silent}
+	paginate := c.Paginate && !c.Include
+	out := &output{jq: jq, merge: paginate, slurp: c.Slurp, silent: c.Silent, lines: paginate}
 	requested := map[string]bool{}
 	for endpoint != "" {
 		var reqBody io.Reader
@@ -359,7 +364,7 @@ func (c *ApiCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 				}
 			}
 			if !c.Silent {
-				if err := writeBody(apiErr.RawBody); err != nil {
+				if err := out.write(apiErr.RawBody); err != nil {
 					return err
 				}
 			}
@@ -489,12 +494,33 @@ func nextLink(headers []string) string {
 
 // output writes response pages to stdout. Pages that are JSON arrays are
 // merged into one array when paginating, and --slurp wraps all pages in one
-// array, so both need flush after the last page.
+// array, so both need flush after the last page. With lines, each document
+// is compacted and goes on its own line, so the pages parse as JSON Lines.
 type output struct {
-	jq                   *gojq.Code
-	merge, slurp, silent bool
-	items                []json.RawMessage
-	pages                []json.RawMessage
+	jq                          *gojq.Code
+	merge, slurp, silent, lines bool
+	written                     bool
+	items                       []json.RawMessage
+	pages                       []json.RawMessage
+}
+
+// write writes one document to stdout.
+func (o *output) write(body []byte) error {
+	if !o.lines || len(body) == 0 {
+		return writeBody(body)
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, body) == nil {
+		body = compact.Bytes()
+	}
+	// On a terminal, writeBody already ends each document with a newline.
+	if o.written && !stdoutIsTerminal() {
+		if _, err := io.WriteString(stdout(), "\n"); err != nil {
+			return fmt.Errorf("error writing response: %w", err)
+		}
+	}
+	o.written = true
+	return writeBody(body)
 }
 
 func (o *output) page(body []byte) error {
@@ -521,7 +547,7 @@ func (o *output) page(body []byte) error {
 			return nil
 		}
 	}
-	return writeBody(body)
+	return o.write(body)
 }
 
 func (o *output) flush() error {
@@ -538,7 +564,7 @@ func (o *output) flush() error {
 	if err != nil {
 		return fmt.Errorf("error merging pages: %w", err)
 	}
-	return writeBody(b)
+	return o.write(b)
 }
 
 // runJQ writes each result of the jq program on its own line. Strings are
