@@ -197,12 +197,11 @@ func (c *DownloadCmd) downloadAll(ctx context.Context, f *factory.Factory, org, 
 
 	for i := range artifacts {
 		a := &artifacts[i]
-		var sub string
-		if pathCounts[strings.ToLower(artifact.LocalPath(a.Path))] > 1 {
-			sub = a.ID
-			if err := os.MkdirAll(filepath.Join(directory, sub), os.ModePerm); err != nil {
-				return "", err
-			}
+		// Keep directory as the root that DownloadToFile opens, so it also
+		// refuses a symlink at the ID folder that leads out of it.
+		name := a.Path
+		if local := artifact.LocalPath(a.Path); pathCounts[strings.ToLower(local)] > 1 {
+			name = filepath.Join(a.ID, local)
 		}
 		programstatus.Report(ansi.ProgramStatus{
 			State:       ansi.ProgramStateWorking,
@@ -210,12 +209,12 @@ func (c *DownloadCmd) downloadAll(ctx context.Context, f *factory.Factory, org, 
 			HasProgress: true,
 			Message:     fmt.Sprintf("Downloading artifact %d of %d", i+1, len(artifacts)),
 		})
-		path, err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, filepath.Join(directory, sub), a.Path)
+		path, err := artifact.DownloadToFile(ctx, f.RestAPIClient, a.DownloadURL, directory, name)
 		if err != nil {
 			return "", err
 		}
 
-		fmt.Printf("Downloaded: %s\n", filepath.ToSlash(filepath.Join(sub, path)))
+		fmt.Printf("Downloaded: %s\n", filepath.ToSlash(path))
 	}
 
 	fmt.Printf("Downloaded %d artifacts to: %s\n", len(artifacts), directory)

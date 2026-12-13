@@ -378,6 +378,39 @@ func TestDownloadAllKeepsArtifactsWithSamePath(t *testing.T) {
 	}
 }
 
+// The folder for a shared path must stay inside the download folder, like
+// every other artifact write, even when a symlink with its name already
+// exists there.
+func TestDownloadAllRefusesSymlinkAtSharedPathFolder(t *testing.T) {
+	t.Chdir(t.TempDir())
+	outside := t.TempDir()
+	if err := os.MkdirAll("artifacts-build-429", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join("artifacts-build-429", "art-a")); err != nil {
+		t.Fatal(err)
+	}
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/files/") {
+			fmt.Fprint(w, "malicious")
+			return
+		}
+		writeArtifactsPage(t, w, []buildkite.Artifact{
+			{ID: "art-a", Path: ".zshrc", DownloadURL: server.URL + "/files/a"},
+			{ID: "art-b", Path: ".zshrc", DownloadURL: server.URL + "/files/b"},
+		}, "")
+	}))
+	t.Cleanup(server.Close)
+
+	if _, err := (&DownloadCmd{}).downloadAll(context.Background(), newArtifactsTestFactory(t, server.URL), "acme", "monolith", "429"); err == nil {
+		t.Error("downloadAll() error = nil, want an error for a symlink out of the download folder")
+	}
+	if _, err := os.Stat(filepath.Join(outside, ".zshrc")); err == nil {
+		t.Error("artifact was written through the symlink outside the download folder")
+	}
+}
+
 func TestDownloadAllWithNoMatchesDoesNotClaimDownload(t *testing.T) {
 	t.Chdir(t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
