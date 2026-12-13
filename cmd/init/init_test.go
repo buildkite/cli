@@ -38,6 +38,53 @@ func TestInitCreatesPipelineFileWithRepoFileMode(t *testing.T) {
 	}
 }
 
+func TestInitUsesGitWorktree(t *testing.T) {
+	for _, name := range []string{"symlink", "GIT_DIR", "GIT_WORK_TREE", "both"} {
+		t.Run(name, func(t *testing.T) {
+			root, other := t.TempDir(), t.TempDir()
+			if _, err := git.PlainInit(other, false); err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "symlink":
+				if _, err := git.PlainInit(root, false); err != nil {
+					t.Fatal(err)
+				}
+				sub := filepath.Join(root, "src")
+				if err := os.Mkdir(sub, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				link := filepath.Join(other, "link")
+				if err := os.Symlink(sub, link); err != nil {
+					t.Fatal(err)
+				}
+				t.Chdir(link)
+			case "GIT_DIR":
+				root = filepath.Join(other, "src")
+				if err := os.Mkdir(root, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				t.Chdir(root)
+				t.Setenv("GIT_DIR", "../.git")
+			case "GIT_WORK_TREE", "both":
+				t.Chdir(other)
+				if name == "both" {
+					t.Setenv("GIT_DIR", ".git")
+				}
+				t.Setenv("GIT_WORK_TREE", root)
+			}
+			cmd := InitCmd{Template: "empty"}
+			ctx := &kong.Context{Kong: &kong.Kong{Stdout: &bytes.Buffer{}}}
+			if err := cmd.Run(ctx, cli.Globals{NoInput: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(root, ".buildkite", "pipeline.yaml")); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestInitFromSubdirectory(t *testing.T) {
 	for _, linked := range []bool{false, true} {
 		name := "repository"

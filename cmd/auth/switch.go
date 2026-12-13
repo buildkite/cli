@@ -30,6 +30,9 @@ func (c *SwitchCmd) Run(globals cli.GlobalFlags) error {
 	if err != nil {
 		return err
 	}
+	if f.GitError != nil {
+		return f.GitError
+	}
 
 	f.NoInput = f.NoInput || globals.DisableInput()
 

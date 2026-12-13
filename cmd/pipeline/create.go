@@ -140,6 +140,12 @@ func (c *CreateCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 }
 
 func (c *CreateCmd) resolveInputs(f *factory.Factory) (string, error) {
+	if c.Name != "" && c.Repository != "" && (c.DryRun || c.Template == "") {
+		return "", nil
+	}
+	if f.GitError != nil {
+		return "", f.GitError
+	}
 	root, err := setup.Root(f.GitRepository)
 	if err != nil {
 		return "", err
