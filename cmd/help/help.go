@@ -201,10 +201,12 @@ func (c *HelpCmd) Run(kctx *kong.Context, globals cli.GlobalFlags) error {
 				// A topic can have the name of a command, such as auth. Then
 				// a subcommand comes before a part of a section name, so
 				// "bk help auth login" shows the help of the login command.
-				// A full section name always shows the section.
+				// Only a subcommand counts, not a positional argument such
+				// as the endpoint of "bk api errors". A full section name
+				// always shows the section.
 				exact := len(c.Args) == 2 && slices.ContainsFunc(topic.Sections, func(s Section) bool { return s.Name == c.Args[1] })
 				if len(c.Args) > 1 && !exact {
-					if traced, err := kong.Trace(kctx.Kong, c.Args); err == nil && traced.Error == nil {
+					if traced, err := kong.Trace(kctx.Kong, c.Args); err == nil && traced.Error == nil && traced.Selected() != nil && traced.Selected().Depth() > 0 {
 						if structured {
 							return fmt.Errorf("--output %s works only with help topics", format)
 						}
