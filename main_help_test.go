@@ -162,6 +162,12 @@ func TestHelpCommand(t *testing.T) {
 			t.Errorf("help %s: exit=%d stdout=%.80q stderr=%s", args, code, stdout, stderr)
 		}
 	}
+	// "errors" is also a valid endpoint argument of "bk api", but it is not
+	// a subcommand, so it selects the section.
+	code, stdout, stderr = runCLI(t, "help", "api", "errors")
+	if code != 0 || !strings.HasPrefix(stdout, "## Handle errors\n") {
+		t.Errorf("help api errors: exit=%d stdout=%.80q stderr=%s", code, stdout, stderr)
+	}
 	code, stdout, stderr = runCLI(t, "help", "auth", "headless")
 	if code != 0 || !strings.HasPrefix(stdout, "## Log in on a headless machine\n") {
 		t.Errorf("help auth headless: exit=%d stdout=%.80q stderr=%s", code, stdout, stderr)
