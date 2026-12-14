@@ -137,7 +137,13 @@ func TestHelpCommand(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("BK_TELEMETRY", "false")
 
-	code, stdout, stderr := runCLI(t, "help", "hosted-queues")
+	// "bk help" alone shows the root help and the list of topics.
+	code, stdout, stderr := runCLI(t, "help")
+	if code != 0 || !strings.HasPrefix(stdout, "Usage: bk ") || !strings.Contains(stdout, "Help topics:\n  agent ") {
+		t.Errorf("help: exit=%d stdout=%.80q stderr=%s", code, stdout, stderr)
+	}
+
+	code, stdout, stderr = runCLI(t, "help", "hosted-queues")
 	if code != 0 || !strings.HasPrefix(stdout, "# Create and use hosted queues\n") {
 		t.Errorf("help hosted-queues: exit=%d stdout=%.80q stderr=%s", code, stdout, stderr)
 	}

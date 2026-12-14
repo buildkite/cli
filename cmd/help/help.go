@@ -226,7 +226,16 @@ func (c *HelpCmd) Run(kctx *kong.Context, globals cli.GlobalFlags) error {
 	if err != nil {
 		return fmt.Errorf("no help topic or command matches %q\n\n%s", strings.Join(c.Args, " "), TopicList())
 	}
-	return traced.PrintUsage(false)
+	if len(c.Args) > 0 {
+		return traced.PrintUsage(false)
+	}
+	if err := traced.PrintUsage(false); err != nil {
+		return err
+	}
+	// The root help does not list the topics while the help command is
+	// hidden, so "bk help" lists them after it.
+	_, err = fmt.Fprint(kctx.Stdout, "\n"+TopicList())
+	return err
 }
 
 func showTopic(topic Topic, args []string, format output.Format, globals cli.GlobalFlags) error {

@@ -69,7 +69,7 @@ type CLI struct {
 	Team                 TeamCmd                 `cmd:"" help:"Manage organization teams"`
 	Config               bkConfig.ConfigCmd      `cmd:"" help:"Manage CLI configuration"`
 	Configure            ConfigureCmd            `cmd:"" help:"Configure Buildkite API token" hidden:""`
-	HelpTopic            help.HelpCmd            `cmd:"" name:"help" help:"Show a help topic or the help for a command"`
+	HelpTopic            help.HelpCmd            `cmd:"" name:"help" help:"Show a help topic or the help for a command" hidden:""`
 	Init                 bkInit.InitCmd          `cmd:"" help:"Initialize a pipeline.yaml file"`
 	Job                  JobCmd                  `cmd:"" help:"Manage jobs within a build"`
 	Organization         OrganizationCmd         `cmd:"" help:"Manage organizations" aliases:"org"`
@@ -82,11 +82,6 @@ type CLI struct {
 	Update               updatePkg.UpdateCmd     `cmd:"" help:"Update the installed bk CLI or print update instructions"`
 	Version              VersionCmd              `cmd:"" help:"Print the version of the CLI being used"`
 	Whoami               whoami.WhoAmICmd        `cmd:"" help:"Print the current user and organization" hidden:""`
-}
-
-// Help adds the help topics to the root help.
-func (c *CLI) Help() string {
-	return help.TopicList()
 }
 
 // AfterApply forwards the shared flag to commands whose organization argument
@@ -437,9 +432,9 @@ func main() {
 }
 
 func run() int {
-	// Handle no-args and "help" cases by showing help instead of error
+	// Handle the no-args case by showing help instead of error
 	// This addresses the Kong limitation described in https://github.com/alecthomas/kong/issues/33
-	if len(os.Args) <= 1 || (len(os.Args) == 2 && os.Args[1] == "help") {
+	if len(os.Args) <= 1 {
 		cli := &CLI{}
 		parser, err := newKongParser(cli)
 		if err != nil {
