@@ -10,7 +10,7 @@ steps:
     secrets:
       - MISE_GITHUB_TOKEN
     plugins:
-      - mise#v1.1.6: ~
+      - mise#v1.2.1: ~
 
   - name: ":go: test"
     key: test
@@ -26,7 +26,7 @@ steps:
       - go-cover-treemap -coverprofile cover.out > cover-tree.svg
       - echo '<details><summary>Coverage tree map</summary><img src="artifact://cover-tree.svg" alt="Test coverage tree map" width="70%"></details>' | buildkite-agent annotate --style "info"
     plugins:
-      - mise#v1.1.6: ~
+      - mise#v1.2.1: ~
 
   - name: ":lock: govulncheck"
     key: vulncheck
@@ -34,7 +34,7 @@ steps:
       - MISE_GITHUB_TOKEN
     command: 'mise run vulncheck'
     plugins:
-      - mise#v1.1.6: ~
+      - mise#v1.2.1: ~
 
   - label: ":terminal: build"
     key: build
@@ -48,7 +48,7 @@ steps:
       - OAUTH_CLIENT_ID
     command: '.buildkite/release.sh release --clean --snapshot'
     plugins:
-      - mise#v1.1.6: ~
+      - mise#v1.2.1: ~
 
   - label: ":memo: Validate release"
     key: release_check
@@ -60,7 +60,7 @@ steps:
     secrets:
       - MISE_GITHUB_TOKEN
     plugins:
-      - mise#v1.1.6: ~
+      - mise#v1.2.1: ~
 
   # A group condition also prevents release credential plugins running on PRs.
   - group: ":rocket: Release from main"
@@ -85,4 +85,4 @@ steps:
           - aws-ssm#v1.1.0:
               parameters:
                 GITHUB_TOKEN: /pipelines/buildkite/buildkite-cli/github-token
-          - mise#v1.1.6: ~
+          - mise#v1.2.1: ~

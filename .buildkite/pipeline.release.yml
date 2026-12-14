@@ -29,7 +29,7 @@ steps:
                 GITHUB_TOKEN: /pipelines/buildkite/buildkite-cli-release/github-token
                 DOCKERHUB_USER: /pipelines/buildkite/buildkite-cli-release/dockerhub-user
                 DOCKERHUB_PASSWORD: /pipelines/buildkite/buildkite-cli-release/dockerhub-password
-          - mise#v1.1.6: ~
+          - mise#v1.2.1: ~
         command: '.buildkite/release.sh release --clean'
 
       - label: ":rocket: :package: upload packages ({{matrix}})"
