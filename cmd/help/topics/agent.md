@@ -182,8 +182,8 @@ The command does not ask for confirmation. `--force` applies to all the
 agents in the command.
 
 To stop many agents, give more IDs, or send one ID on each line of stdin.
-When stdin is not a terminal, `bk` reads the IDs from stdin and ignores
-the arguments. So in a script or an agent, send the IDs on stdin:
+When you give IDs as arguments, `bk` does not read stdin. When you give
+no IDs and stdin is not a terminal, `bk` reads the IDs from stdin:
 
 ```sh
 bk agent list --tags queue=old -o json | jq -r '.[].id' | bk agent stop

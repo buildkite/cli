@@ -45,8 +45,9 @@ bk job list --queue linux-large --state running
 bk job list --queue linux-large --state scheduled -o json
 ```
 
-`--duration` takes `>` or `<` and a time such as `10m`. A time without an
-operator finds the jobs that ran at least that long. `--order-by duration`
+`--duration` takes `>`, `<`, `>=`, or `<=` and a time such as `10m`. A
+time without an operator finds the jobs that ran at least that long, the
+same as `>=`. `--order-by duration`
 puts the longest jobs first. `bk` shows 100 jobs by
 default. Use `--limit` to change that, up to 5000.
 

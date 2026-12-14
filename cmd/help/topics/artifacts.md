@@ -93,10 +93,16 @@ give an ID. `bk` makes the directories that are necessary. It removes
 `..` and `/` from the start of a path, so it does not write outside the
 directory.
 
-`bk` replaces files that exist and does not ask. When two jobs upload an
-artifact with the same path, the last download replaces the other file.
-To keep both files, download each job with `--job-uuid`, and run each
-download in a different directory.
+`bk` replaces files that exist and does not ask. When two or more
+artifacts have the same path, for example one from each parallel job,
+`bk` keeps all of them. It puts each of these artifacts in a directory
+with the name of its artifact ID, such as
+`artifacts-build-429/<artifact-id>/log/rspec.json`. Paths that are
+different only in case count as the same path. When the path of one
+artifact is a directory in the path of a different artifact, such as
+`coverage` and `coverage/index.html`, `bk` puts the file `coverage` in
+its artifact ID directory. `bk` also does this when the path starts with
+the ID of a different artifact.
 
 When no artifact matches, `bk` tells you and exits with status 0. When a
 download fails, `bk` stops. The files that it wrote stay on disk.

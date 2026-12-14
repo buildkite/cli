@@ -96,6 +96,9 @@ bk cluster update "$CLUSTER" --default-queue-id "$QUEUE"
 In the JSON output of `bk cluster view`, the `default_queue_id` field
 shows the default queue.
 
+To set the default cache registry, use `--default-cache-registry-uuid`.
+See `bk help cache set-the-default-cache-registry`.
+
 ## Give people permission to manage a cluster
 
 A cluster maintainer is a user or a team that can manage the cluster. Give
@@ -144,7 +147,8 @@ bk cluster delete "$CLUSTER" --yes
 ```
 
 With `--no-input` and without `--yes`, the command fails. If you answer
-no to the question, the command stops and exits with status 0.
+no to the question, the command does not delete the cluster, writes
+`Aborted: canceled` to stderr, and exits with status 130.
 
 ## Know the token scopes
 

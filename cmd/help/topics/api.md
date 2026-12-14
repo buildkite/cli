@@ -51,7 +51,7 @@ bk api /clusters/CLUSTER_UUID -X PUT --data '{"name": "My cluster"}'
 ```
 
 To send fields in the query string of a `GET` request, add `-X GET`. Without
-it, the fields make the method `POST`:
+it, the fields make the method `POST`, unless you give `--paginate`:
 
 ```sh
 bk api /builds -X GET -f state=running -f branch=main
@@ -139,17 +139,18 @@ changes. When stdout is a terminal, `bk` indents the JSON.
 
 `--paginate` follows the `rel="next"` URL in the `Link` header of each REST
 response. It stops when a response has no next URL. It works only with
-`GET`. Put `per_page` in the endpoint, or use `-X GET` with a field, to get
-fewer and larger pages:
+`GET`. Without `-X`, `--paginate` keeps the method `GET` and sends the
+fields in the query string. Put `per_page` in the endpoint or in a field to
+get fewer and larger pages:
 
 ```sh
 bk api "/pipelines?per_page=100" --paginate --jq '.[].slug'
-bk api /builds -X GET -f per_page=100 -f state=failed --paginate
+bk api /builds -f per_page=100 -f state=failed --paginate
 ```
 
 When each page is a JSON array, `bk` writes one array with the items of all
-pages. `bk` does not merge other pages. It writes them one after the other,
-with no character between them.
+pages. `bk` does not merge other pages. When stdout is not a terminal, it
+writes each of them on one line, so the output is JSON Lines.
 
 `--jq` runs on each page. `--slurp` writes one JSON array that holds each
 page as one item. You cannot use `--slurp` with `--jq` or `-i`. With `-i`,
@@ -187,8 +188,9 @@ With `--paginate`, the query must declare `$endCursor` and select
 `pageInfo { hasNextPage endCursor }`. `bk` uses the first `pageInfo` in the
 response. So select it before other connections. For each next request,
 `bk` sets the `endCursor` variable from the page before. It stops when
-`hasNextPage` is false. `bk` does not merge GraphQL pages. Use `--jq` to
-get the items of each page, or `--slurp` to get one array of pages.
+`hasNextPage` is false. `bk` does not merge GraphQL pages. When stdout is
+not a terminal, it writes each page on one line. Use `--jq` to get the
+items of each page, or `--slurp` to get one array of pages.
 
 To send the full request body, use `--data` or `--input` without fields.
 Then `--paginate` does not work.

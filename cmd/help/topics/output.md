@@ -52,6 +52,10 @@ A command that fails exits with a status other than 0 and writes the error
 to stderr. Some errors start with their kind, such as `Validation Error:`
 or `API Error:`, and other errors start with `Error:`. A second line that
 starts with `Tip:` can tell you what to do.
+When you answer no to a confirmation question, the command does not make
+the change, writes `Aborted: canceled` to stderr, and exits with status
+130. `bk build list` is different. When you answer no to its question
+about more builds, it shows the builds that it has and exits with status 0.
 Check the exit status before you read stdout. `bk api` also
 writes the error body from the API to stdout.
 

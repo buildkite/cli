@@ -138,17 +138,16 @@ slug.
 
 ## Set the default cache registry
 
-`bk cluster update` has no flag for the default registry. Use `bk api` to
-set the `default_cache_registry_uuid` field of the cluster:
+Give the registry UUID to `bk cluster update`:
 
 ```sh
-bk api -X PATCH "/clusters/$CLUSTER" -f default_cache_registry_uuid="$REGISTRY"
+bk cluster update "$CLUSTER" --default-cache-registry-uuid "$REGISTRY"
 ```
 
 The value must be the UUID of a registry in the same cluster. A cluster
 always has a default registry, so you cannot remove it. If you can
-manage the cluster, the JSON output of `bk cluster view` shows the
-`default_cache_registry_uuid` field.
+manage the cluster, the JSON output of `bk cluster view` and
+`bk cluster list` shows the `default_cache_registry_uuid` field.
 
 ## Use a registry in a pipeline
 
@@ -191,8 +190,10 @@ bk cache registry delete "$CLUSTER" "$REGISTRY"
 bk cache registry delete "$CLUSTER" "$REGISTRY" --yes
 ```
 
-`bk` does not examine the registry before it asks for confirmation. If
-the registry is the default, the API returns an error after you confirm.
+`bk` examines the registry before it asks for confirmation. If the
+registry is the default, the command fails and tells you how to set a
+different default. If you answer no to the question, the command does not
+delete the registry and exits with status 130.
 
 ## Know the token scopes
 

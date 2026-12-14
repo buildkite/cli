@@ -44,19 +44,22 @@ registry token or an OIDC token. The Buildkite documentation lists the
 `write_packages` scope to publish a package. Registry tokens can only read
 packages.
 
-When the push is complete, `bk` exits with status 0 and writes no output.
-The command has no `-o` flag. Add `--web`, or `-w`, to open the page of
-the new package in a browser:
+Without an API token, the command fails before it sends a request.
+
+When the push is complete, `bk` writes the web URL of the new package to
+stdout and exits with status 0. The command has no `-o` flag. To keep the
+URL, put the output in a variable. Add `--web`, or `-w`, to open the page
+of the new package in a browser:
 
 ```sh
+URL=$(bk package push my-files --file-path README.md)
 bk package push my-files --file-path README.md --web
 ```
 
-`bk` also has `--stdin-file-name` with the argument `-` to read the
-package from stdin. Do not use it in this version. From a pipe, the
-upload fails. From a file redirect, `bk` sends the name `stdin` and
-ignores `--stdin-file-name`. Write the package to a file, then use
-`--file-path`.
+To read the package from stdin, give its file name with
+`--stdin-file-name` and give `-` as the last argument. Stdin can be a file
+redirect or a pipe. For example, run
+`tar -czf - src | bk package push my-files --stdin-file-name src.tar.gz -`.
 
 ## Push a package from a pipeline
 
