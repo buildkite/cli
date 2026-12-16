@@ -599,6 +599,29 @@ func TestFilterJobsByDurationOperator(t *testing.T) {
 	}
 }
 
+func TestFilterJobsByQueueMatchesWholeQueueName(t *testing.T) {
+	jobs := []buildkite.Job{
+		{ID: "test", AgentQueryRules: []string{"queue=test"}},
+		{ID: "test-arm64", AgentQueryRules: []string{"queue=test-arm64"}},
+		{ID: "mytest", AgentQueryRules: []string{"myqueue=test"}},
+		{ID: "agent-test", Agent: buildkite.Agent{Metadata: []string{"queue=TEST"}}},
+		{ID: "agent-testing", Agent: buildkite.Agent{Metadata: []string{"queue=testing"}}},
+	}
+
+	filtered, err := applyClientSideFilters(jobs, jobListOptions{queue: "test"}, nil)
+	if err != nil {
+		t.Fatalf("applyClientSideFilters failed: %v", err)
+	}
+
+	got := make([]string, len(filtered))
+	for i, job := range filtered {
+		got[i] = job.ID
+	}
+	if want := []string{"test", "agent-test"}; !slices.Equal(got, want) {
+		t.Errorf("applyClientSideFilters(queue=test) = %v, want %v", got, want)
+	}
+}
+
 func TestGraphQLStatesFor(t *testing.T) {
 	tests := []struct {
 		name      string
