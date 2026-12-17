@@ -18,10 +18,12 @@ import (
 	"github.com/buildkite/cli/v3/cmd/cache/registry"
 	"github.com/buildkite/cli/v3/cmd/cluster"
 	bkConfig "github.com/buildkite/cli/v3/cmd/config"
+	"github.com/buildkite/cli/v3/cmd/configure"
 	"github.com/buildkite/cli/v3/cmd/help"
 	bkInit "github.com/buildkite/cli/v3/cmd/init"
 	"github.com/buildkite/cli/v3/cmd/job"
 	"github.com/buildkite/cli/v3/cmd/maintainer"
+	"github.com/buildkite/cli/v3/cmd/organization"
 	"github.com/buildkite/cli/v3/cmd/pipeline"
 	"github.com/buildkite/cli/v3/cmd/pkg"
 	"github.com/buildkite/cli/v3/cmd/preflight"
@@ -31,8 +33,10 @@ import (
 	"github.com/buildkite/cli/v3/cmd/skill"
 	"github.com/buildkite/cli/v3/cmd/team"
 	updatePkg "github.com/buildkite/cli/v3/cmd/update"
+	"github.com/buildkite/cli/v3/cmd/use"
 	"github.com/buildkite/cli/v3/cmd/user"
 	versionPkg "github.com/buildkite/cli/v3/cmd/version"
+	"github.com/buildkite/cli/v3/cmd/whoami"
 	"github.com/buildkite/cli/v3/internal/cli"
 	"github.com/buildkite/cli/v3/internal/config"
 	bkErrors "github.com/buildkite/cli/v3/internal/errors"
@@ -64,16 +68,20 @@ type CLI struct {
 	Skill                SkillCmd                `cmd:"" help:"Manage Buildkite skills for AI coding agents"`
 	Team                 TeamCmd                 `cmd:"" help:"Manage organization teams"`
 	Config               bkConfig.ConfigCmd      `cmd:"" help:"Manage CLI configuration"`
+	Configure            ConfigureCmd            `cmd:"" help:"Configure Buildkite API token (deprecated: use bk auth login)" hidden:""`
 	HelpTopic            help.HelpCmd            `cmd:"" name:"help" help:"Show a help topic or the help for a command" hidden:""`
 	Init                 bkInit.InitCmd          `cmd:"" help:"Initialize a pipeline.yaml file"`
 	Job                  JobCmd                  `cmd:"" help:"Manage jobs within a build"`
+	Organization         OrganizationCmd         `cmd:"" help:"Manage organizations (deprecated: use bk auth)" aliases:"org" hidden:""`
 	Pipeline             PipelineCmd             `cmd:"" help:"Manage pipelines"`
 	RepositoryConnection RepositoryConnectionCmd `cmd:"" help:"View organization repository connections and their GitHub API rate limits" aliases:"repo-connection"`
 	Package              PackageCmd              `cmd:"" help:"Manage packages"`
 	Preflight            PreflightCmd            `cmd:"" help:"Run a build against a snapshot of the local working tree (experimental)"`
+	Use                  use.UseCmd              `cmd:"" help:"Select an organization (deprecated: use bk auth switch)" hidden:""`
 	User                 UserCmd                 `cmd:"" help:"Invite users to the organization"`
 	Update               updatePkg.UpdateCmd     `cmd:"" help:"Update the installed bk CLI or print update instructions"`
 	Version              VersionCmd              `cmd:"" help:"Print the version of the CLI being used"`
+	Whoami               whoami.WhoAmICmd        `cmd:"" help:"Print the current user and organization (deprecated: use bk auth status)" hidden:""`
 }
 
 // AfterApply forwards the shared flag to commands whose organization argument
@@ -102,6 +110,10 @@ func (c *CLI) AfterApply(ctx *kong.Context) error {
 	c.Pipeline.View.Org = c.Org
 	c.Pipeline.Create.Org = c.Org
 	c.Pipeline.Copy.Org = c.Org
+	c.Configure.Org = c.Org
+	if !orgProvided {
+		c.Configure.Org = os.Getenv("BUILDKITE_ORGANIZATION_SLUG")
+	}
 	return nil
 }
 
@@ -219,6 +231,9 @@ type (
 		Update cluster.UpdateCmd `cmd:"" help:"Update a cluster."`
 		Delete cluster.DeleteCmd `cmd:"" help:"Delete a cluster." aliases:"rm"`
 	}
+	ConfigureCmd struct {
+		configure.ConfigureCmd `cmd:"" help:"Configure Buildkite API token (deprecated: use bk auth login)"`
+	}
 	JobCmd struct {
 		Cancel       job.CancelCmd       `cmd:"" help:"Cancel a job."`
 		Environment  job.EnvironmentCmd  `cmd:"" help:"Read a job's environment variables (sensitive output)."`
@@ -236,6 +251,9 @@ type (
 		Create maintainer.CreateCmd `cmd:"" help:"Create a cluster maintainer."`
 		Delete maintainer.DeleteCmd `cmd:"" help:"Delete a cluster maintainer." aliases:"rm"`
 	}
+	OrganizationCmd struct {
+		List organization.ListCmd `cmd:"" help:"List configured organizations (deprecated: use bk auth)." aliases:"ls"`
+	}
 	PackageCmd struct {
 		Push     pkg.PushCmd        `cmd:"" help:"Push a new package to a Buildkite registry"`
 		Registry PackageRegistryCmd `cmd:"" help:"Manage public or private visibility for Packages registries"`
@@ -247,6 +265,7 @@ type (
 		Copy     pipeline.CopyCmd     `cmd:"" help:"Copy an existing pipeline." aliases:"cp"`
 		Create   pipeline.CreateCmd   `cmd:"" help:"Create a new pipeline."`
 		List     pipeline.ListCmd     `cmd:"" help:"List pipelines." aliases:"ls"`
+		Convert  pipeline.ConvertCmd  `cmd:"" help:"Convert a CI/CD pipeline configuration to Buildkite format (deprecated)." aliases:"migrate" hidden:""`
 		Validate pipeline.ValidateCmd `cmd:"" help:"Validate a pipeline YAML file."`
 		View     pipeline.ViewCmd     `cmd:"" help:"View a pipeline."`
 	}

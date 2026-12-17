@@ -1283,7 +1283,7 @@ func TestQualifiedTargetKeepsSelectedOrganization(t *testing.T) {
 }
 
 func TestGlobalOrganizationSwitchPersists(t *testing.T) {
-	for _, command := range [][]string{{"auth", "switch"}, {"auth", "use"}} {
+	for _, command := range [][]string{{"auth", "switch"}, {"auth", "use"}, {"use"}} {
 		for _, inRepo := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/repo=%t", strings.Join(command, " "), inRepo), func(t *testing.T) {
 				t.Chdir(t.TempDir())
@@ -1317,6 +1317,182 @@ func TestGlobalOrganizationSwitchPersists(t *testing.T) {
 	}
 }
 
+func TestConfigureExplicitEmptyOrganization(t *testing.T) {
+	for _, explicitEmpty := range []bool{false, true} {
+		t.Run(fmt.Sprintf("explicit-empty=%t", explicitEmpty), func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "ambient-org")
+			t.Setenv("BUILDKITE_API_TOKEN", "")
+			t.Setenv("BK_TELEMETRY", "false")
+			t.Setenv(keyring.CredentialStoreEnv, keyring.StoreKeyring)
+			keyring.MockForTesting()
+			t.Cleanup(keyring.ResetForTesting)
+			kr := keyring.New()
+			if err := kr.Set("ambient-org", "original-token"); err != nil {
+				t.Fatal(err)
+			}
+			if err := kr.SetRefreshToken("ambient-org", "original-refresh"); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "bk.yaml")
+			const before = "selected_org: saved-org\n"
+			if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			stdin, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldStdin := os.Stdin
+			os.Stdin = stdin
+			t.Cleanup(func() { os.Stdin = oldStdin; stdin.Close() })
+			args := []string{"configure", "add", "--token=replacement"}
+			if explicitEmpty {
+				args = append(args, "--org=")
+			}
+			code, _, stderr := runCLI(t, args...)
+			wantCode, wantToken := 0, "replacement"
+			if explicitEmpty {
+				wantCode, wantToken = 1, "original-token"
+			}
+			if code != wantCode {
+				t.Fatalf("exit=%d, want %d; stderr=%s", code, wantCode, stderr)
+			}
+			if token, err := kr.Get("ambient-org"); err != nil || token != wantToken {
+				t.Fatalf("unexpected credential after configure: %v", err)
+			}
+			if explicitEmpty {
+				if refresh, err := kr.GetRefreshToken("ambient-org"); err != nil || refresh != "original-refresh" {
+					t.Fatalf("refresh credential changed: %v", err)
+				}
+				if after, err := os.ReadFile(path); err != nil || string(after) != before {
+					t.Fatalf("configuration changed: %v", err)
+				}
+			} else if got := config.New(nil, nil).SavedOrganizationSlug(); got != "ambient-org" {
+				t.Fatalf("omitted flag did not persist environment organization: %q", got)
+			}
+		})
+	}
+}
+
+func TestDeprecatedCommandsHiddenAndWarn(t *testing.T) {
+	rootHelp, err := renderHelp([]string{"--help"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hidden := range []string{"\n  configure ", "\n  organization ", "\n  use ", "\n  whoami "} {
+		if strings.Contains(rootHelp, hidden) {
+			t.Errorf("root help should hide %q:\n%s", strings.TrimSpace(hidden), rootHelp)
+		}
+	}
+
+	pipelineHelp, err := renderHelp([]string{"pipeline", "--help"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(pipelineHelp, "pipeline convert") {
+		t.Errorf("pipeline help should hide convert:\n%s", pipelineHelp)
+	}
+
+	t.Run("organization list warns on stderr and keeps JSON stdout clean", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "")
+		t.Setenv("BUILDKITE_API_TOKEN", "")
+		t.Setenv("BK_TELEMETRY", "false")
+
+		code, stdout, stderr := runCLI(t, "organization", "list", "-o", "json")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if strings.TrimSpace(stdout) != "[]" {
+			t.Fatalf("stdout = %q, want []", stdout)
+		}
+		if !strings.Contains(stderr, "Warning: `bk organization list` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("whoami warns on stderr and keeps JSON stdout clean", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "acme")
+		t.Setenv("BUILDKITE_API_TOKEN", "test-token")
+		t.Setenv("BK_TELEMETRY", "false")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"uuid":"tok-1","scopes":["read_user"],"user":{"name":"Alice","email":"alice@example.com"}}`)
+		}))
+		defer server.Close()
+		t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+
+		code, stdout, stderr := runCLI(t, "whoami", "-o", "json")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if !strings.Contains(stdout, `"organization_slug": "acme"`) || strings.Contains(stdout, "Warning:") {
+			t.Fatalf("stdout = %q, want clean JSON without warning", stdout)
+		}
+		if !strings.Contains(stderr, "Warning: `bk whoami` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("use warns on stderr", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "")
+		t.Setenv("BUILDKITE_API_TOKEN", "")
+		t.Setenv("BK_TELEMETRY", "false")
+		conf := config.New(nil, nil)
+		if err := conf.EnsureOrganization("acme"); err != nil {
+			t.Fatal(err)
+		}
+
+		code, _, stderr := runCLI(t, "use", "acme")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if !strings.Contains(stderr, "Warning: `bk use` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("configure warns on stderr", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "")
+		t.Setenv("BUILDKITE_API_TOKEN", "")
+		t.Setenv("BK_TELEMETRY", "false")
+		t.Setenv(keyring.CredentialStoreEnv, keyring.StoreKeyring)
+		keyring.MockForTesting()
+		t.Cleanup(keyring.ResetForTesting)
+
+		code, _, stderr := runCLI(t, "configure", "add", "--org=acme", "--token=test-token")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if !strings.Contains(stderr, "Warning: `bk configure` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("pipeline convert warns on stderr", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BK_TELEMETRY", "false")
+
+		code, _, stderr := runCLI(t, "pipeline", "convert", "-F", "missing-file.yml")
+		if code == 0 {
+			t.Fatalf("expected non-zero exit for missing file")
+		}
+		if !strings.Contains(stderr, "Warning: `bk pipeline convert` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+}
+
 func TestGlobalOrganizationCompatibility(t *testing.T) {
 	t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "environment-org")
 	for _, tt := range []struct {
@@ -1329,6 +1505,8 @@ func TestGlobalOrganizationCompatibility(t *testing.T) {
 		{[]string{"pipeline", "view", "widgets"}, func(c *CLI) string { return c.Pipeline.View.Org }},
 		{[]string{"pipeline", "create", "widgets"}, func(c *CLI) string { return c.Pipeline.Create.Org }},
 		{[]string{"pipeline", "copy", "widgets"}, func(c *CLI) string { return c.Pipeline.Copy.Org }},
+		{[]string{"configure", "--token=test"}, func(c *CLI) string { return c.Configure.Org }},
+		{[]string{"configure", "add", "--token=test"}, func(c *CLI) string { return c.Configure.Org }},
 	} {
 		for _, org := range []string{"", "FlagOrg"} {
 			t.Run(strings.Join(tt.args, " ")+"/"+org, func(t *testing.T) {
@@ -1344,8 +1522,12 @@ func TestGlobalOrganizationCompatibility(t *testing.T) {
 				if _, err := parser.Parse(args); err != nil {
 					t.Fatal(err)
 				}
-				if got := tt.org(app); got != org {
-					t.Fatalf("organization = %q, want %q", got, org)
+				want := org
+				if org == "" && tt.args[0] == "configure" {
+					want = "environment-org"
+				}
+				if got := tt.org(app); got != want {
+					t.Fatalf("organization = %q, want %q", got, want)
 				}
 			})
 		}
