@@ -13,6 +13,7 @@ import (
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/goccy/go-yaml"
 	"github.com/xeipuuv/gojsonschema"
+	yamlv3 "gopkg.in/yaml.v3"
 )
 
 const schemaURL = "https://raw.githubusercontent.com/buildkite/pipeline-schema/main/schema.json"
@@ -169,7 +170,8 @@ func validatePipelineWithSchema(w io.Writer, filePath string, schemaLoader gojso
 		return fmt.Errorf("empty pipeline file")
 	}
 
-	decoder := yaml.NewDecoder(bytes.NewReader(pipelineData), yaml.UseOrderedMap())
+	// The goccy decoder can return EOF at an empty document, before the end of the stream.
+	decoder := yamlv3.NewDecoder(bytes.NewReader(pipelineData))
 	var schema *gojsonschema.Schema
 	for document := 1; ; document++ {
 		name := filePath
@@ -177,10 +179,10 @@ func validatePipelineWithSchema(w io.Writer, filePath string, schemaLoader gojso
 			name = fmt.Sprintf("%s (document %d)", filePath, document)
 		}
 
-		var value any
-		if err := decoder.Decode(&value); err != nil {
+		var node yamlv3.Node
+		if err := decoder.Decode(&node); err != nil {
 			if err == io.EOF {
-				if document == 1 {
+				if schema == nil {
 					fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", filePath)
 					fmt.Fprintln(w, "- No pipeline documents found")
 					return fmt.Errorf("empty pipeline file")
@@ -194,9 +196,21 @@ func validatePipelineWithSchema(w io.Writer, filePath string, schemaLoader gojso
 			return fmt.Errorf("invalid YAML format: %w", err)
 		}
 
-		// Use the same ordered YAML-to-JSON conversion as yaml.YAMLToJSON,
-		// but decode each document in the pipeline stream.
-		jsonData, err := yaml.MarshalWithOptions(value, yaml.JSON())
+		// Skip implicit empty documents, but still validate explicit null values.
+		if len(node.Content) == 0 {
+			continue
+		}
+		root := node.Content[0]
+		if root.Kind == yamlv3.ScalarNode && root.ShortTag() == "!!null" && root.Value == "" && root.Style == 0 {
+			continue
+		}
+
+		// Keep the existing YAML-to-JSON conversion for each document.
+		documentData, err := yamlv3.Marshal(&node)
+		var jsonData []byte
+		if err == nil {
+			jsonData, err = yaml.YAMLToJSON(documentData)
+		}
 		if err != nil {
 			fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", name)
 			fmt.Fprintf(w, "- YAML conversion error: %s\n", err.Error())

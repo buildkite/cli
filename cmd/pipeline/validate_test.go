@@ -178,12 +178,29 @@ func TestValidatePipelineYAMLStream(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		name        string
-		content     string
-		wantInvalid bool
+		name    string
+		content string
+		output  string
+		wantErr string
 	}{
 		{name: "both documents valid", content: "---\nsteps:\n  - command: make test\n---\nsteps:\n  - command: make deploy\n"},
-		{name: "invalid steps in second document", content: "---\nsteps:\n  - command: make test\n---\nsteps: invalid\n", wantInvalid: true},
+		{name: "invalid steps in second document", content: "steps:\n  - command: a\n---\nsteps: invalid\n", output: "(document 2)", wantErr: "pipeline validation failed"},
+		{name: "empty document at start", content: "---\n---\nsteps:\n  - command: a\n"},
+		{name: "comment-only document at start", content: "---\n# comment\n---\nsteps:\n  - command: a\n"},
+		{name: "invalid document after empty document at start", content: "---\n---\nsteps: invalid\n", output: "(document 2)", wantErr: "pipeline validation failed"},
+		{name: "invalid document after comment-only document at start", content: "---\n# comment\n---\nsteps: invalid\n", output: "(document 2)", wantErr: "pipeline validation failed"},
+		{name: "invalid document after empty document in middle", content: "steps:\n  - command: a\n---\n---\nsteps: invalid\n", output: "(document 3)", wantErr: "pipeline validation failed"},
+		{name: "invalid document after comment-only document in middle", content: "steps:\n  - command: a\n---\n# comment\n---\nsteps: invalid\n", output: "(document 3)", wantErr: "pipeline validation failed"},
+		{name: "valid document after both kinds of separator", content: "steps:\n  - command: a\n---\n---\n# comment\n---\nsteps:\n  - command: b\n"},
+		{name: "trailing empty and comment-only documents", content: "steps:\n  - command: a\n---\n---\n# comment\n"},
+		{name: "comment-only stream", content: "# comment\n", output: "No pipeline documents found", wantErr: "empty pipeline file"},
+		{name: "only empty documents", content: "---\n---\n# comment\n", output: "No pipeline documents found", wantErr: "empty pipeline file"},
+		{name: "explicit null is not an empty document", content: "---\nnull\n---\nsteps:\n  - command: a\n", output: "Pipeline file is invalid", wantErr: "pipeline validation failed"},
+		{name: "explicitly tagged empty null is not an empty document", content: "---\n!!null\n---\nsteps:\n  - command: a\n", output: "Pipeline file is invalid", wantErr: "pipeline validation failed"},
+		{name: "empty mapping is not an empty document", content: "---\n{}\n", output: "Pipeline file is invalid", wantErr: "pipeline validation failed"},
+		{name: "document marker inside a block scalar", content: "steps:\n  - command: |\n      echo one\n      ---\n      echo two\n---\nsteps:\n  - command: b\n"},
+		{name: "aliases and merge keys stay within a document", content: "---\n---\nsteps:\n  - &base\n    command: a\n  - <<: *base\n    label: inherited\n"},
+		{name: "JSON pipeline", content: "{\"steps\":[{\"command\":\"a\"}]}\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -193,11 +210,17 @@ func TestValidatePipelineYAMLStream(t *testing.T) {
 			}
 			var stdout bytes.Buffer
 			err := validatePipelineWithSchema(&stdout, path, gojsonschema.NewBytesLoader(fallbackSchema))
-			if (err != nil) != test.wantInvalid {
-				t.Fatalf("validation error = %v; want invalid=%t; output: %s", err, test.wantInvalid, stdout.String())
+			if test.wantErr == "" {
+				if err != nil || !strings.Contains(stdout.String(), "Pipeline file is valid") {
+					t.Fatalf("expected successful validation, got %v; output: %s", err, stdout.String())
+				}
+				return
 			}
-			if test.wantInvalid && !strings.Contains(stdout.String(), "(document 2)") {
-				t.Fatalf("output did not identify the second document: %s", stdout.String())
+			if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("expected error containing %q, got %v; output: %s", test.wantErr, err, stdout.String())
+			}
+			if !strings.Contains(stdout.String(), test.output) {
+				t.Fatalf("expected output containing %q, got: %s", test.output, stdout.String())
 			}
 		})
 	}
