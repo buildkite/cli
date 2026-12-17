@@ -1283,7 +1283,7 @@ func TestQualifiedTargetKeepsSelectedOrganization(t *testing.T) {
 }
 
 func TestGlobalOrganizationSwitchPersists(t *testing.T) {
-	for _, command := range [][]string{{"auth", "switch"}, {"auth", "use"}, {"use"}} {
+	for _, command := range [][]string{{"auth", "switch"}, {"auth", "use"}} {
 		for _, inRepo := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/repo=%t", strings.Join(command, " "), inRepo), func(t *testing.T) {
 				t.Chdir(t.TempDir())
@@ -1317,65 +1317,6 @@ func TestGlobalOrganizationSwitchPersists(t *testing.T) {
 	}
 }
 
-func TestConfigureExplicitEmptyOrganization(t *testing.T) {
-	for _, explicitEmpty := range []bool{false, true} {
-		t.Run(fmt.Sprintf("explicit-empty=%t", explicitEmpty), func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-			t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "ambient-org")
-			t.Setenv("BUILDKITE_API_TOKEN", "")
-			t.Setenv("BK_TELEMETRY", "false")
-			t.Setenv(keyring.CredentialStoreEnv, keyring.StoreKeyring)
-			keyring.MockForTesting()
-			t.Cleanup(keyring.ResetForTesting)
-			kr := keyring.New()
-			if err := kr.Set("ambient-org", "original-token"); err != nil {
-				t.Fatal(err)
-			}
-			if err := kr.SetRefreshToken("ambient-org", "original-refresh"); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "bk.yaml")
-			const before = "selected_org: saved-org\n"
-			if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			stdin, err := os.Open(os.DevNull)
-			if err != nil {
-				t.Fatal(err)
-			}
-			oldStdin := os.Stdin
-			os.Stdin = stdin
-			t.Cleanup(func() { os.Stdin = oldStdin; stdin.Close() })
-			args := []string{"configure", "add", "--token=replacement"}
-			if explicitEmpty {
-				args = append(args, "--org=")
-			}
-			code, _, stderr := runCLI(t, args...)
-			wantCode, wantToken := 0, "replacement"
-			if explicitEmpty {
-				wantCode, wantToken = 1, "original-token"
-			}
-			if code != wantCode {
-				t.Fatalf("exit=%d, want %d; stderr=%s", code, wantCode, stderr)
-			}
-			if token, err := kr.Get("ambient-org"); err != nil || token != wantToken {
-				t.Fatalf("unexpected credential after configure: %v", err)
-			}
-			if explicitEmpty {
-				if refresh, err := kr.GetRefreshToken("ambient-org"); err != nil || refresh != "original-refresh" {
-					t.Fatalf("refresh credential changed: %v", err)
-				}
-				if after, err := os.ReadFile(path); err != nil || string(after) != before {
-					t.Fatalf("configuration changed: %v", err)
-				}
-			} else if got := config.New(nil, nil).SavedOrganizationSlug(); got != "ambient-org" {
-				t.Fatalf("omitted flag did not persist environment organization: %q", got)
-			}
-		})
-	}
-}
-
 func TestGlobalOrganizationCompatibility(t *testing.T) {
 	t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "environment-org")
 	for _, tt := range []struct {
@@ -1388,8 +1329,6 @@ func TestGlobalOrganizationCompatibility(t *testing.T) {
 		{[]string{"pipeline", "view", "widgets"}, func(c *CLI) string { return c.Pipeline.View.Org }},
 		{[]string{"pipeline", "create", "widgets"}, func(c *CLI) string { return c.Pipeline.Create.Org }},
 		{[]string{"pipeline", "copy", "widgets"}, func(c *CLI) string { return c.Pipeline.Copy.Org }},
-		{[]string{"configure", "--token=test"}, func(c *CLI) string { return c.Configure.Org }},
-		{[]string{"configure", "add", "--token=test"}, func(c *CLI) string { return c.Configure.Org }},
 	} {
 		for _, org := range []string{"", "FlagOrg"} {
 			t.Run(strings.Join(tt.args, " ")+"/"+org, func(t *testing.T) {
@@ -1405,12 +1344,8 @@ func TestGlobalOrganizationCompatibility(t *testing.T) {
 				if _, err := parser.Parse(args); err != nil {
 					t.Fatal(err)
 				}
-				want := org
-				if org == "" && tt.args[0] == "configure" {
-					want = "environment-org"
-				}
-				if got := tt.org(app); got != want {
-					t.Fatalf("organization = %q, want %q", got, want)
+				if got := tt.org(app); got != org {
+					t.Fatalf("organization = %q, want %q", got, org)
 				}
 			})
 		}

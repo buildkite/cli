@@ -124,7 +124,7 @@ func loginWithToken(f *factory.Factory, org, token string, kr oauthTokenStore) e
 	// live in the credential store keyed by org, so tying the selection to a
 	// per-repo file would make `auth status` report "not authenticated" as soon
 	// as the local .bk.yaml is absent. Per-repo overrides remain available via
-	// `bk auth switch` / `bk use`.
+	// `bk auth switch`.
 	if err := f.Config.SelectOrganization(org, false); err != nil {
 		return fmt.Errorf("failed to select organization: %w", err)
 	}

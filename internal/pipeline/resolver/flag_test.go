@@ -17,7 +17,7 @@ func TestResolveFromFlagWithoutOrganization(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			want := fmt.Sprintf("unable to parse the input pipeline argument: %q", flag)
 			if flag == "widgets" {
-				want = `no organization selected for pipeline "widgets". Use --pipeline org/widgets, or select an organization with bk configure`
+				want = `no organization selected for pipeline "widgets". Use --pipeline org/widgets, or select an organization with bk auth switch`
 			}
 			pipeline, err := resolver.ResolveFromFlag(flag, conf)(context.Background())
 			if err == nil || err.Error() != want {

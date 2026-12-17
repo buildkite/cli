@@ -1,8 +1,8 @@
 # Create, validate, and move pipelines
 
 This guide shows how to write a pipeline file, check it, create the
-pipeline in Buildkite, copy a pipeline, and convert a pipeline from a
-different CI system. To read one section, run `bk help pipeline <section>`.
+pipeline in Buildkite, find pipelines, and copy a pipeline. To read one
+section, run `bk help pipeline <section>`.
 
 ## Write a pipeline file
 
@@ -101,26 +101,6 @@ bk pipeline copy my-pipeline --target other-org/my-pipeline --cluster-name "Defa
 ```
 
 Add `--dry-run` to see what `bk` would copy.
-
-## Convert a pipeline from a different CI system
-
-Convert a workflow from GitHub Actions, Bitbucket Pipelines, CircleCI,
-Jenkins, GitLab CI, Harness CI, or Bitrise to a Buildkite pipeline. `bk`
-finds the vendor from the path and name of the file:
-
-```sh
-bk pipeline convert --file .github/workflows/ci.yml
-```
-
-`bk` sends the file to a Buildkite conversion service and writes the result
-to `.buildkite/pipeline.<vendor>.yml`. Use `--vendor` when `bk` cannot find
-the vendor, and `-o` to select the output file:
-
-```sh
-bk pipeline convert --file ci.yml --vendor circleci -o .buildkite/pipeline.yml
-```
-
-Check the result with `bk pipeline validate` before you use it.
 
 ## See also
 

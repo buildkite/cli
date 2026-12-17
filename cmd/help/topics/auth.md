@@ -59,12 +59,6 @@ token:
 bk auth status
 ```
 
-List the organizations that you logged in to:
-
-```sh
-bk organization list -o text
-```
-
 ## Work with more than one organization
 
 Log in to each organization. Each organization has its own token. To change
