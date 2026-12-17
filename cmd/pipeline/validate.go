@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
 	"github.com/goccy/go-yaml"
 	"github.com/xeipuuv/gojsonschema"
+	yamlv3 "gopkg.in/yaml.v3"
 )
 
 const schemaURL = "https://raw.githubusercontent.com/buildkite/pipeline-schema/main/schema.json"
@@ -151,6 +153,10 @@ func fileExists(path string) bool {
 
 // validatePipeline validates the given pipeline file against the schema
 func validatePipeline(w io.Writer, filePath string) error {
+	return validatePipelineWithSchema(w, filePath, gojsonschema.NewReferenceLoader(schemaURL))
+}
+
+func validatePipelineWithSchema(w io.Writer, filePath string, schemaLoader gojsonschema.JSONLoader) error {
 	// Read the pipeline file
 	pipelineData, err := os.ReadFile(filePath)
 	if err != nil {
@@ -164,50 +170,80 @@ func validatePipeline(w io.Writer, filePath string) error {
 		return fmt.Errorf("empty pipeline file")
 	}
 
-	// Convert YAML to JSON for validation
-	jsonData, err := yaml.YAMLToJSON(pipelineData)
-	if err != nil {
-		fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", filePath)
-		fmt.Fprintf(w, "- YAML parsing error: %s\n", err.Error())
-		fmt.Fprintf(w, "  Hint: Check for syntax errors like improper indentation, missing quotes, or invalid characters.\n")
-		return fmt.Errorf("invalid YAML format: %w", err)
-	}
+	// The goccy decoder can return EOF at an empty document, before the end of the stream.
+	decoder := yamlv3.NewDecoder(bytes.NewReader(pipelineData))
+	var schema *gojsonschema.Schema
+	for document := 1; ; document++ {
+		name := filePath
+		if document > 1 {
+			name = fmt.Sprintf("%s (document %d)", filePath, document)
+		}
 
-	// Load the schema and document
-	schemaLoader := gojsonschema.NewReferenceLoader(schemaURL)
-	documentLoader := gojsonschema.NewBytesLoader(jsonData)
+		var node yamlv3.Node
+		if err := decoder.Decode(&node); err != nil {
+			if err == io.EOF {
+				if schema == nil {
+					fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", filePath)
+					fmt.Fprintln(w, "- No pipeline documents found")
+					return fmt.Errorf("empty pipeline file")
+				}
+				fmt.Fprintf(w, "✅ Pipeline file is valid: %s\n", filePath)
+				return nil
+			}
+			fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", name)
+			fmt.Fprintf(w, "- YAML parsing error: %s\n", err.Error())
+			fmt.Fprintln(w, "  Hint: Check for syntax errors like improper indentation, missing quotes, or invalid characters.")
+			return fmt.Errorf("invalid YAML format: %w", err)
+		}
 
-	// Try to validate against the online schema
-	result, err := gojsonschema.Validate(schemaLoader, documentLoader)
-	if err != nil {
-		// If online schema access fails, try the fallback schema
-		fmt.Fprintf(w, "⚠️  Warning: Could not access online pipeline schema: %s\n", err.Error())
-		fmt.Fprintf(w, "   Using simplified fallback schema for basic validation.\n\n")
+		// Skip implicit empty documents, but still validate explicit null values.
+		if len(node.Content) == 0 {
+			continue
+		}
+		root := node.Content[0]
+		if root.Kind == yamlv3.ScalarNode && root.ShortTag() == "!!null" && root.Value == "" && root.Style == 0 {
+			continue
+		}
 
-		// Create a schema loader using the fallback schema
-		fallbackLoader := gojsonschema.NewBytesLoader(fallbackSchema)
-		result, err = gojsonschema.Validate(fallbackLoader, documentLoader)
+		// Keep the existing YAML-to-JSON conversion for each document.
+		documentData, err := yamlv3.Marshal(&node)
+		var jsonData []byte
+		if err == nil {
+			jsonData, err = yaml.YAMLToJSON(documentData)
+		}
 		if err != nil {
-			fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", filePath)
+			fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", name)
+			fmt.Fprintf(w, "- YAML conversion error: %s\n", err.Error())
+			return fmt.Errorf("invalid YAML format: %w", err)
+		}
+
+		// Reuse the loaded schema for every document in the file.
+		if schema == nil {
+			schema, err = gojsonschema.NewSchema(schemaLoader)
+			if err != nil {
+				fmt.Fprintf(w, "⚠️  Warning: Could not access online pipeline schema: %s\n", err.Error())
+				fmt.Fprintf(w, "   Using simplified fallback schema for basic validation.\n\n")
+				schema, err = gojsonschema.NewSchema(gojsonschema.NewBytesLoader(fallbackSchema))
+			}
+		}
+
+		if err == nil {
+			var result *gojsonschema.Result
+			result, err = schema.Validate(gojsonschema.NewBytesLoader(jsonData))
+			if err == nil && !result.Valid() {
+				fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", name)
+				for _, violation := range result.Errors() {
+					fmt.Fprintf(w, "- %s\n", formatValidationError(violation))
+				}
+				return fmt.Errorf("pipeline validation failed")
+			}
+		}
+		if err != nil {
+			fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", name)
 			fmt.Fprintf(w, "- Schema validation error: %s\n", err.Error())
 			return fmt.Errorf("schema validation error: %w", err)
 		}
 	}
-
-	if result.Valid() {
-		fmt.Fprintf(w, "✅ Pipeline file is valid: %s\n", filePath)
-		return nil
-	}
-
-	// Return validation errors
-	fmt.Fprintf(w, "❌ Pipeline file is invalid: %s\n\n", filePath)
-	for _, err := range result.Errors() {
-		// Format the error message for better readability
-		message := formatValidationError(err)
-		fmt.Fprintf(w, "- %s\n", message)
-	}
-
-	return fmt.Errorf("pipeline validation failed")
 }
 
 // formatValidationError formats a validation error for better readability
