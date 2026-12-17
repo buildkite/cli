@@ -10,7 +10,7 @@ The Buildkite CLI offers a shell prompt integration that displays your current B
 
 ```zsh
 _buildkite_ps1() {
-    local org=$(bk use 2>&1 | grep "Using configuration for" | sed -E "s/Using configuration for \`(.*)\`/\1/")
+    local org=$(bk config get selected_org 2>/dev/null)
     if [[ -n "$org" ]]; then
         echo -n " (bk:$org)"
     fi
@@ -34,7 +34,7 @@ source $HOME/.buildkite/zsh_prompt.zsh
 _buildkite_ps1() {
     # Cache the prompt output for 5 seconds to avoid running bk too frequently
     if [[ -z "$BK_PROMPT_CACHE" ]] || [[ $(($EPOCHSECONDS % 5)) -eq 0 ]]; then
-        local org=$(bk use 2>&1 | grep "Using configuration for" | sed -E "s/Using configuration for \`(.*)\`/\1/")
+        local org=$(bk config get selected_org 2>/dev/null)
         if [[ -n "$org" ]]; then
             BK_PROMPT_CACHE="%F{magenta}(bk:$org)%f"
         else
@@ -47,7 +47,7 @@ _buildkite_ps1() {
 # Wrap the bk command to clear prompt cache when switching orgs
 bk() {
     command bk "$@"
-    if [[ "$1" == "use" ]]; then
+    if [[ "$1" == "auth" && ("$2" == "switch" || "$2" == "login" || "$2" == "logout") ]]; then
         unset BK_PROMPT_CACHE
     fi
 }
@@ -74,7 +74,7 @@ typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(
 
 ```bash
 _buildkite_ps1() {
-    local org=$(bk use 2>&1 | grep "Using configuration for" | sed -E "s/Using configuration for \`(.*)\`/\1/")
+    local org=$(bk config get selected_org 2>/dev/null)
     if [[ -n "$org" ]]; then
         echo -n " (bk:$org)"
     fi
@@ -95,11 +95,11 @@ source $HOME/.buildkite/bash_prompt.sh
 - Displays current Buildkite organization in your shell prompt
 - Caches organization info to minimize performance impact
 - Works across different projects and directories
-- Supports quick organization switching with `bk use`
+- Supports quick organization switching with `bk auth switch`
 
 #### Troubleshooting
 
-- Ensure you've run `bk configure` to set up your organization
+- Ensure you've run `bk auth login` to set up your organization
 - Verify the `.bk.yaml` in your project's root directory
 - Check that you're using a locally built `bk` binary in development projects
 

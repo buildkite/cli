@@ -54,6 +54,8 @@ Examples:
 }
 
 func (c *WhoAmICmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
+	fmt.Fprintln(kongCtx.Stderr, "Warning: `bk whoami` is deprecated and will be removed in a future major release. Use `bk auth status` instead.")
+
 	f, err := factory.New(factory.WithDebug(globals.EnableDebug()))
 	if err != nil {
 		return err

@@ -84,7 +84,7 @@ func (c *ListCmd) runPipelineList(ctx context.Context, f *factory.Factory) error
 		org = f.Config.OrganizationSlug()
 	}
 	if org == "" {
-		return fmt.Errorf("no organization configured. Use 'bk configure' to set up your organization")
+		return fmt.Errorf("no organization configured. Run 'bk auth login' to set up your organization")
 	}
 
 	listOpts := c.pipelineListOptionsFromFlags()

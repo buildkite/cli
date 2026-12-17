@@ -188,7 +188,7 @@ func (c *CopyCmd) resolveSourcePipeline(ctx context.Context, f *factory.Factory)
 
 	p, err := pipelineRes.Resolve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("could not resolve source pipeline, ensure correct config is in use (`bk org ls`): %w", err)
+		return nil, fmt.Errorf("could not resolve source pipeline, ensure correct config is in use (`bk auth status`): %w", err)
 	}
 
 	return p, nil
@@ -315,7 +315,7 @@ func (c *CopyCmd) runCopy(kongCtx *kong.Context, f *factory.Factory, target *cop
 // getClientForOrg creates a Buildkite client authenticated for the specified organization
 func (c *CopyCmd) getClientForOrg(f *factory.Factory, org string) (*buildkite.Client, error) {
 	if f.Config.APITokenForOrg(org) == "" {
-		return nil, fmt.Errorf("no API token configured for organization %q. Run 'bk configure' to add it", org)
+		return nil, fmt.Errorf("no API token configured for organization %q. Run 'bk auth login' to add it", org)
 	}
 
 	targetFactory, err := factory.New(factory.WithDebug(f.Debug), factory.WithOrgOverride(org))

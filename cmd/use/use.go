@@ -3,6 +3,7 @@ package use
 import (
 	"fmt"
 
+	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
 	"github.com/buildkite/cli/v3/internal/config"
 	"github.com/buildkite/cli/v3/internal/io"
@@ -25,7 +26,9 @@ Examples:
 `
 }
 
-func (c *UseCmd) Run(globals cli.GlobalFlags) error {
+func (c *UseCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
+	fmt.Fprintln(kongCtx.Stderr, "Warning: `bk use` is deprecated and will be removed in a future major release. Use `bk auth switch` instead.")
+
 	f, err := factory.New(factory.WithDebug(globals.EnableDebug()))
 	if err != nil {
 		return err
@@ -81,5 +84,5 @@ func useRun(org *string, conf *config.Config, inGitRepo bool, noInput bool) erro
 	}
 
 	// if the selected org doesnt exist, recommend configuring it and error out
-	return fmt.Errorf("no configuration found for `%s`. run `bk configure` to add it", selected)
+	return fmt.Errorf("no configuration found for `%s`. run `bk auth login` to add it", selected)
 }

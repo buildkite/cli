@@ -50,6 +50,8 @@ Examples:
 }
 
 func (c *ConfigureCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
+	fmt.Fprintln(kongCtx.Stderr, "Warning: `bk configure` is deprecated and will be removed in a future major release. Use `bk auth login` instead.")
+
 	f, err := factory.New(factory.WithDebug(globals.EnableDebug()))
 	if err != nil {
 		return err

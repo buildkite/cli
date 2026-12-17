@@ -3,8 +3,9 @@
 `bk api` sends a request to the Buildkite API with your login and writes
 the response. This guide shows how `bk` finds the URL and the method, how
 to send fields and a body, and how to filter the response and get all
-pages. It also shows GraphQL queries and errors. For all flags, run
-`bk api --help`. To read one section, run `bk help api <section>`.
+pages. It also shows GraphQL queries, inviting users with a mutation, and
+errors. For all flags, run `bk api --help`. To read one section, run
+`bk help api <section>`.
 
 ## Give the endpoint
 
@@ -194,6 +195,37 @@ items of each page, or `--slurp` to get one array of pages.
 
 To send the full request body, use `--data` or `--input` without fields.
 Then `--paginate` does not work.
+
+## Invite users to an organization
+
+To send organization invitations from the terminal, use `bk user invite`:
+
+```sh
+bk user invite alice@example.com bob@example.com
+```
+
+You can also send invitations directly with `bk api graphql`. That lets you
+pass optional fields from `OrganizationInvitationCreateInput`, such as
+`role` or `teams`. First get the GraphQL ID of the organization, then run
+the `organizationInvitationCreate` mutation:
+
+```sh
+org_id=$(bk api /v2/organizations/{org} --jq '.graphql_id')
+cat > invite.graphql <<'EOF'
+mutation($org: ID!, $emails: [String!]!) {
+  organizationInvitationCreate(input: { organizationID: $org, emails: $emails }) {
+    invitationEdges {
+      node { uuid email state }
+    }
+  }
+}
+EOF
+bk api graphql -F query=@invite.graphql -f org="$org_id" -f "emails[]=alice@example.com" -f "emails[]=bob@example.com"
+```
+
+Both commands need an organization administrator token with GraphQL access.
+`bk user invite` and the `/v2/organizations/{org}` lookup also need the
+`read_organizations` scope.
 
 ## Handle errors
 

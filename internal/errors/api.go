@@ -72,7 +72,7 @@ func handleHTTPError(httpErr *httpClient.ErrorResponse, operation string) error 
 	case statusCode == http.StatusUnauthorized:
 		err = NewAuthenticationError(httpErr, details,
 			"Check your API token in the configuration",
-			"Run 'bk configure' to set up your token correctly")
+			"Run 'bk auth login' to set up your token correctly")
 	case statusCode == http.StatusForbidden:
 		err = NewPermissionDeniedError(httpErr, details,
 			"Verify that your API token has the required scopes",

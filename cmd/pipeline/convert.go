@@ -87,6 +87,8 @@ Examples:
 }
 
 func (c *ConvertCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
+	fmt.Fprintln(kongCtx.Stderr, "Warning: `bk pipeline convert` is deprecated and will be removed in a future major release.")
+
 	f, err := factory.New(factory.WithDebug(globals.EnableDebug()))
 	if err != nil {
 		return err

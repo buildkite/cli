@@ -1376,6 +1376,123 @@ func TestConfigureExplicitEmptyOrganization(t *testing.T) {
 	}
 }
 
+func TestDeprecatedCommandsHiddenAndWarn(t *testing.T) {
+	rootHelp, err := renderHelp([]string{"--help"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hidden := range []string{"\n  configure ", "\n  organization ", "\n  use ", "\n  whoami "} {
+		if strings.Contains(rootHelp, hidden) {
+			t.Errorf("root help should hide %q:\n%s", strings.TrimSpace(hidden), rootHelp)
+		}
+	}
+
+	pipelineHelp, err := renderHelp([]string{"pipeline", "--help"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(pipelineHelp, "pipeline convert") {
+		t.Errorf("pipeline help should hide convert:\n%s", pipelineHelp)
+	}
+
+	t.Run("organization list warns on stderr and keeps JSON stdout clean", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "")
+		t.Setenv("BUILDKITE_API_TOKEN", "")
+		t.Setenv("BK_TELEMETRY", "false")
+
+		code, stdout, stderr := runCLI(t, "organization", "list", "-o", "json")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if strings.TrimSpace(stdout) != "[]" {
+			t.Fatalf("stdout = %q, want []", stdout)
+		}
+		if !strings.Contains(stderr, "Warning: `bk organization list` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("whoami warns on stderr and keeps JSON stdout clean", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "acme")
+		t.Setenv("BUILDKITE_API_TOKEN", "test-token")
+		t.Setenv("BK_TELEMETRY", "false")
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"uuid":"tok-1","scopes":["read_user"],"user":{"name":"Alice","email":"alice@example.com"}}`)
+		}))
+		defer server.Close()
+		t.Setenv("BUILDKITE_REST_API_ENDPOINT", server.URL)
+
+		code, stdout, stderr := runCLI(t, "whoami", "-o", "json")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if !strings.Contains(stdout, `"organization_slug": "acme"`) || strings.Contains(stdout, "Warning:") {
+			t.Fatalf("stdout = %q, want clean JSON without warning", stdout)
+		}
+		if !strings.Contains(stderr, "Warning: `bk whoami` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("use warns on stderr", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "")
+		t.Setenv("BUILDKITE_API_TOKEN", "")
+		t.Setenv("BK_TELEMETRY", "false")
+		conf := config.New(nil, nil)
+		if err := conf.EnsureOrganization("acme"); err != nil {
+			t.Fatal(err)
+		}
+
+		code, _, stderr := runCLI(t, "use", "acme")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if !strings.Contains(stderr, "Warning: `bk use` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("configure warns on stderr", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "")
+		t.Setenv("BUILDKITE_API_TOKEN", "")
+		t.Setenv("BK_TELEMETRY", "false")
+		t.Setenv(keyring.CredentialStoreEnv, keyring.StoreKeyring)
+		keyring.MockForTesting()
+		t.Cleanup(keyring.ResetForTesting)
+
+		code, _, stderr := runCLI(t, "configure", "add", "--org=acme", "--token=test-token")
+		if code != 0 {
+			t.Fatalf("exit=%d, stderr=%s", code, stderr)
+		}
+		if !strings.Contains(stderr, "Warning: `bk configure` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+
+	t.Run("pipeline convert warns on stderr", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		t.Setenv("BK_TELEMETRY", "false")
+
+		code, _, stderr := runCLI(t, "pipeline", "convert", "-F", "missing-file.yml")
+		if code == 0 {
+			t.Fatalf("expected non-zero exit for missing file")
+		}
+		if !strings.Contains(stderr, "Warning: `bk pipeline convert` is deprecated") {
+			t.Fatalf("stderr = %q, want deprecation warning", stderr)
+		}
+	})
+}
+
 func TestGlobalOrganizationCompatibility(t *testing.T) {
 	t.Setenv("BUILDKITE_ORGANIZATION_SLUG", "environment-org")
 	for _, tt := range []struct {

@@ -55,12 +55,12 @@ func validateConfiguration(conf *config.Config, commandPath, orgOverride string)
 
 	switch {
 	case missingToken && missingOrg:
-		return errors.New("you are not authenticated. Run bk auth login to authenticate, or run bk use to select a configured organization")
+		return errors.New("you are not authenticated. Run bk auth login to authenticate, or run bk auth switch to select a configured organization")
 	case missingToken:
 		return fmt.Errorf("no stored credentials for organization %q. Run bk auth login --org %s, or supply BUILDKITE_API_TOKEN for this invocation", org, org)
 	// an organization may not be present if the user is only viewing public resources
 	case missingOrg:
-		fmt.Fprintln(os.Stderr, "Warning: no organization set, only public pipelines will be visible. Run bk auth login, or bk use, to set an organization")
+		fmt.Fprintln(os.Stderr, "Warning: no organization set, only public pipelines will be visible. Run bk auth login, or bk auth switch, to set an organization")
 		return nil
 	}
 

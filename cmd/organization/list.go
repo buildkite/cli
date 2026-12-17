@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/alecthomas/kong"
 	"github.com/buildkite/cli/v3/internal/cli"
 	bkIO "github.com/buildkite/cli/v3/internal/io"
 	"github.com/buildkite/cli/v3/pkg/cmd/factory"
@@ -33,7 +34,9 @@ Examples:
 `
 }
 
-func (c *ListCmd) Run(globals cli.GlobalFlags) error {
+func (c *ListCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
+	fmt.Fprintln(kongCtx.Stderr, "Warning: `bk organization list` is deprecated and will be removed in a future major release. Use `bk auth status` or `bk auth switch` instead.")
+
 	f, err := factory.New(factory.WithDebug(globals.EnableDebug()))
 	if err != nil {
 		return err
@@ -44,7 +47,7 @@ func (c *ListCmd) Run(globals cli.GlobalFlags) error {
 	format := output.ResolveFormat(c.Output, f.Config.OutputFormat())
 	orgs := f.Config.ConfiguredOrganizations()
 	if len(orgs) == 0 {
-		return output.WriteTextOrStructured(os.Stdout, format, []Organization{}, "No organizations configured. Run `bk configure` to add one.")
+		return output.WriteTextOrStructured(os.Stdout, format, []Organization{}, "No organizations configured. Run `bk auth login` to add one.")
 	}
 
 	slices.Sort(orgs)
