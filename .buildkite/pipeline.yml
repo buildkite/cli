@@ -74,6 +74,7 @@ steps:
         concurrency_group: buildkite-cli/tag-release
         env:
           AWS_REGION: us-east-1
+          GITHUB_TOKEN_EXCHANGE_FUNCTION_ARN: arn:aws:lambda:us-east-1:032379705303:function:exchange
           MISE_ENV: release
         plugins:
           - aws-assume-role-with-web-identity#v1.8.2:
@@ -82,7 +83,4 @@ steps:
                 - organization_slug
                 - organization_id
                 - pipeline_slug
-          - aws-ssm#v1.1.0:
-              parameters:
-                GITHUB_TOKEN: /pipelines/buildkite/buildkite-cli/github-token
           - mise#v1.2.1: ~
