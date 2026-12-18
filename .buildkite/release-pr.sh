@@ -12,6 +12,61 @@ tag="v${version}"
 commit=$(git rev-parse HEAD)
 export GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-${MISE_GITHUB_TOKEN:-}}}"
 
+exchange_response_file=""
+cleanup_exchange_response() {
+  if [[ -n "$exchange_response_file" ]]; then
+    rm -f -- "$exchange_response_file"
+  fi
+}
+trap cleanup_exchange_response EXIT
+
+exchange_github_token() {
+  local function_arn="${GITHUB_TOKEN_EXCHANGE_FUNCTION_ARN:-}"
+  [[ -n "$function_arn" ]] || fail "GITHUB_TOKEN_EXCHANGE_FUNCTION_ARN must be set"
+
+  local region="${AWS_REGION:-us-east-1}"
+  local oidc_token request metadata error_detail token
+
+  oidc_token=$(buildkite-agent oidc request-token \
+    --audience exchange \
+    --claim organization_id \
+    --claim pipeline_id)
+  [[ -n "$oidc_token" ]] || fail "Buildkite returned an empty OIDC token"
+
+  request=$(jq -Rcn '{token: input, github_organization: "buildkite"}' <<< "$oidc_token")
+  exchange_response_file=$(mktemp "${TMPDIR:-/tmp}/release-pr.exchange.XXXXXXXX")
+
+  metadata=$(AWS_PAGER="" aws lambda invoke \
+    --region "$region" \
+    --function-name "$function_arn" \
+    --cli-binary-format raw-in-base64-out \
+    --payload fileb:///dev/stdin \
+    --log-type None \
+    --output json \
+    "$exchange_response_file" <<< "$request")
+
+  jq -e 'type == "object" and .StatusCode == 200' <<< "$metadata" >/dev/null 2>&1 \
+    || fail "GitHub token exchange did not return HTTP 200"
+  jq -e 'type == "object"' "$exchange_response_file" >/dev/null 2>&1 \
+    || fail "GitHub token exchange returned invalid JSON"
+  if jq -e '.FunctionError != null' <<< "$metadata" >/dev/null; then
+    error_detail=$(jq -r 'if (.token == null or .token == "") then (.errorMessage // "Lambda function error") else "Lambda function error" end' "$exchange_response_file")
+    fail "GitHub token exchange failed: ${error_detail}"
+  fi
+  if jq -e '.error != null' "$exchange_response_file" >/dev/null; then
+    error_detail=$(jq -r 'if (.token == null or .token == "") then "\(.error.code // "unknown"): \(.error.message // "unknown error")" else "exchange error" end' "$exchange_response_file")
+    fail "GitHub token exchange rejected request (${error_detail})"
+  fi
+  jq -e '.token | type == "string" and test("^[^[:cntrl:][:space:]]+$")' "$exchange_response_file" >/dev/null \
+    || fail "GitHub token exchange returned no usable token"
+
+  token=$(jq -r '.token' "$exchange_response_file")
+  rm -f -- "$exchange_response_file"
+  exchange_response_file=""
+  export GH_TOKEN="$token"
+  export GITHUB_TOKEN="$token"
+}
+
 remote_tags() {
   # A network error must not be mistaken for a missing tag.
   tags=$(git ls-remote --tags origin 'refs/tags/v3.*')
@@ -73,6 +128,7 @@ case "${1:-}" in
       exit 0
     fi
     require_new_version
+    exchange_github_token
     release_notes "repos/buildkite/cli/commits/${commit}/pulls" >/dev/null
     gh auth setup-git
     git push origin "${commit}:refs/tags/${tag}"
