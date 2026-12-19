@@ -959,24 +959,29 @@ func matchesQueue(job buildkite.Job, queueFilter string, queueIDs []string) bool
 	}
 
 	for _, rule := range job.AgentQueryRules {
-		if strings.Contains(strings.ToLower(rule), "queue="+strings.ToLower(queueFilter)) {
-			return true
-		}
-		if strings.EqualFold(rule, queueFilter) {
+		if matchesQueueTag(rule, queueFilter) {
 			return true
 		}
 	}
 
 	for _, meta := range job.Agent.Metadata {
-		if strings.Contains(strings.ToLower(meta), "queue="+strings.ToLower(queueFilter)) {
-			return true
-		}
-		if strings.EqualFold(meta, queueFilter) {
+		if matchesQueueTag(meta, queueFilter) {
 			return true
 		}
 	}
 
 	return false
+}
+
+// matchesQueueTag reports whether tag is queueFilter itself or a queue=<name>
+// tag for that whole queue name, ignoring case. A filter of "test" must not
+// match queue=test-arm64 or myqueue=test.
+func matchesQueueTag(tag, queueFilter string) bool {
+	if strings.EqualFold(tag, queueFilter) {
+		return true
+	}
+	key, value, ok := strings.Cut(tag, "=")
+	return ok && strings.EqualFold(key, "queue") && strings.EqualFold(value, queueFilter)
 }
 
 func sortJobs(jobs []buildkite.Job, orderBy string) []buildkite.Job {
