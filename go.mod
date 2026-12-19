@@ -20,6 +20,7 @@ require (
 	github.com/mcncl/terminal-to-llm v0.2.1
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/posthog/posthog-go v1.44.1
+	github.com/posthog/posthog-go/v2 v2.20.0
 	github.com/vektah/gqlparser/v2 v2.5.66
 	github.com/xeipuuv/gojsonschema v1.2.0
 	github.com/zalando/go-keyring v0.2.9
@@ -30,7 +31,7 @@ require (
 
 require (
 	github.com/agnivade/levenshtein v1.2.2 // indirect
-	github.com/andybalholm/brotli v1.1.1 // indirect
+	github.com/andybalholm/brotli v1.2.7 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/buildkite/roko v1.4.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.1 // indirect
