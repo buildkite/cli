@@ -178,8 +178,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/suessflorian/gqlfetch v0.7.0 h1:lh33oml4koA2xzIqeW8hxBCPCHC5c25K1VEP4LD5gGg=
 github.com/suessflorian/gqlfetch v0.7.0/go.mod h1:Q6tGWULnU3Lj5yBWVZSoabHAmIftaGrw1BuboWqrnf8=
-github.com/vektah/gqlparser/v2 v2.5.66 h1:ylW0JZNmBeh8oV2lBODmZbTo8fD6aDcdEtCNBml8uq4=
-github.com/vektah/gqlparser/v2 v2.5.66/go.mod h1:zvBIwPFFi54dqSxQ+pf+c0YG8XFG9BeYbGXCm1mXT7A=
+github.com/vektah/gqlparser/v2 v2.5.67 h1:On7u4oLxAsKvHmhpCY8zq4zBFOfdIFyX9e3pkynZtEs=
+github.com/vektah/gqlparser/v2 v2.5.67/go.mod h1:zvBIwPFFi54dqSxQ+pf+c0YG8XFG9BeYbGXCm1mXT7A=
 github.com/xanzy/ssh-agent v0.3.3 h1:+/15pJfg/RsTxqYcX6fHqOXZwwMP+2VyYWJeWM2qQFM=
 github.com/xanzy/ssh-agent v0.3.3/go.mod h1:6dzNDKs0J9rVPHPhaGCukekBHKqfl+L3KghI1Bc68Uw=
 github.com/xeipuuv/gojsonpointer v0.0.0-20180127040702-4e3ac2762d5f h1:J9EGpcZtP0E/raorCMxlFGSTBrsSlaDGf3jU/qvAE2c=
