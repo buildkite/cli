@@ -60,7 +60,10 @@ func (c *ViewCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 	format := output.ResolveFormat(c.Output, f.Config.OutputFormat())
 
-	org, id := parseAgentArg(c.Agent, f.Config)
+	org, id, err := parseAgentArg(c.Agent, f.Config)
+	if err != nil {
+		return err
+	}
 
 	if c.Web {
 		url := fmt.Sprintf("https://buildkite.com/organizations/%s/agents/%s", org, id)

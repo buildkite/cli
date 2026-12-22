@@ -244,7 +244,10 @@ func pluralize(word string, count int) string {
 }
 
 func stopAgent(ctx context.Context, id string, f *factory.Factory, force bool) stopResult {
-	org, agentID := parseAgentArg(id, f.Config)
-	_, err := f.RestAPIClient.Agents.Stop(ctx, org, agentID, force)
+	org, agentID, err := parseAgentArg(id, f.Config)
+	if err != nil {
+		return stopResult{id: id, err: err}
+	}
+	_, err = f.RestAPIClient.Agents.Stop(ctx, org, agentID, force)
 	return stopResult{id: id, err: err}
 }
