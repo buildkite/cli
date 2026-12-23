@@ -16,7 +16,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/itchyny/gojq v0.12.21
-	github.com/jpillora/chisel v1.13.0
+	github.com/jpillora/chisel v1.13.1
 	github.com/mcncl/terminal-to-llm v0.2.1
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
 	github.com/posthog/posthog-go v1.44.1
