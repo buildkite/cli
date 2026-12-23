@@ -119,7 +119,12 @@ func (c *CreateCmd) Run(kongCtx *kong.Context, globals cli.GlobalFlags) error {
 
 		content := bufio.NewScanner(file)
 		for content.Scan() {
-			key, value, _ := strings.Cut(content.Text(), "=")
+			// Editors on Windows can start the file with a byte order mark.
+			line := strings.TrimPrefix(content.Text(), "\ufeff")
+			if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			key, value, _ := strings.Cut(line, "=")
 			envMap[key] = value
 		}
 
