@@ -25,7 +25,9 @@ func ResolveFromURL(args []string) BuildResolverFn {
 }
 
 func splitBuildURL(url string) *build.Build {
-	re := regexp.MustCompile(`https://buildkite.com/([^/]+)/([^/]+)/builds/(\d+)$`)
+	// Links to a job or a tab carry more after the build number, for example
+	// "#<job-id>" or "/list?sid=<step-id>".
+	re := regexp.MustCompile(`https://buildkite.com/([^/]+)/([^/]+)/builds/(\d+)(?:[/?#].*)?$`)
 	matches := re.FindStringSubmatch(url)
 	if matches == nil || len(matches) != 4 {
 		return nil
