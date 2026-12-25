@@ -127,7 +127,10 @@ func TestStopAgentErrorCollection(t *testing.T) {
 
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				org, id := parseAgentArg(tt.input, conf)
+				org, id, err := parseAgentArg(tt.input, conf)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
 
 				if org != tt.expectedOrg {
 					t.Errorf("expected org %q, got %q", tt.expectedOrg, org)
