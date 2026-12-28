@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/posthog/posthog-go"
+	"github.com/posthog/posthog-go/v2"
 )
 
 var (
