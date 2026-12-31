@@ -153,8 +153,8 @@ github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c/go.mod h1:7rwL4CYBLnjL
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/posthog/posthog-go/v2 v2.24.1 h1:xggaQr3RE8kV5EBkPOY9/ik8XW7+AzcRE2w3LhpSyG8=
-github.com/posthog/posthog-go/v2 v2.24.1/go.mod h1:mW0JGRZVYAjRA7Mv6gVmVxoLOXA8SrtsC4BwaSWOUc0=
+github.com/posthog/posthog-go/v2 v2.24.2 h1:PHakig3IjeoiDJixz50FNtR7GEp4i7pv9+jP1zaYyk8=
+github.com/posthog/posthog-go/v2 v2.24.2/go.mod h1:mW0JGRZVYAjRA7Mv6gVmVxoLOXA8SrtsC4BwaSWOUc0=
 github.com/rivo/uniseg v0.4.7 h1:WUdvkW8uEhrYfLC4ZzdpI2ztxP1I582+49Oc5Mq64VQ=
 github.com/rivo/uniseg v0.4.7/go.mod h1:FN3SvrM+Zdj16jyLfmOkMNblXMcoc8DfTHruCPUcx88=
 github.com/rogpeppe/go-internal v1.14.1 h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0tI/otEQ=
