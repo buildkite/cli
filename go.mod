@@ -19,7 +19,7 @@ require (
 	github.com/jpillora/chisel v1.13.1
 	github.com/mcncl/terminal-to-llm v0.2.1
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c
-	github.com/posthog/posthog-go/v2 v2.24.1
+	github.com/posthog/posthog-go/v2 v2.24.2
 	github.com/vektah/gqlparser/v2 v2.5.67
 	github.com/xeipuuv/gojsonschema v1.2.0
 	github.com/zalando/go-keyring v0.2.9
