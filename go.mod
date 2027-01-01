@@ -10,7 +10,7 @@ require (
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/bubbletea v1.3.11
 	github.com/charmbracelet/lipgloss v1.1.1
-	github.com/charmbracelet/x/ansi v0.12.3
+	github.com/charmbracelet/x/ansi v0.12.4
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/uuid v1.6.0
