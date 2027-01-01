@@ -37,6 +37,24 @@ func TestParseBuildArg(t *testing.T) {
 			pipeline: "buildkite-cli",
 			num:      99,
 		},
+		"job_url": {
+			url:      "https://buildkite.com/buildkite/buildkite-cli/builds/99#0190a5c8-1d2e-4f3a-8b4c-5d6e7f8a9b0c",
+			org:      "buildkite",
+			pipeline: "buildkite-cli",
+			num:      99,
+		},
+		"step_url": {
+			url:      "https://buildkite.com/buildkite/buildkite-cli/builds/99/list?sid=0190a5c8-1d2e-4f3a-8b4c-5d6e7f8a9b0c&tab=output",
+			org:      "buildkite",
+			pipeline: "buildkite-cli",
+			num:      99,
+		},
+		"url_with_query": {
+			url:      "https://buildkite.com/buildkite/buildkite-cli/builds/99?jid=abc",
+			org:      "buildkite",
+			pipeline: "buildkite-cli",
+			num:      99,
+		},
 	}
 
 	for name, testcase := range testcases {
@@ -68,6 +86,16 @@ func TestParseBuildArg(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("Rejects a build number with trailing text", func(t *testing.T) {
+		t.Parallel()
+
+		conf := config.New(afero.NewMemMapFs(), nil)
+		f := resolver.ResolveFromPositionalArgument([]string{"https://buildkite.com/buildkite/buildkite-cli/builds/99abc"}, 0, nil, conf)
+		if build, err := f(context.Background()); err == nil {
+			t.Errorf("should have failed parsing build, got %+v", build)
+		}
+	})
 
 	t.Run("Returns error if failed parsing", func(t *testing.T) {
 		t.Parallel()
