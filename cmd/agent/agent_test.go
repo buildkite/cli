@@ -7,6 +7,31 @@ import (
 	"github.com/spf13/afero"
 )
 
+func TestParseAgentArgRejectsIncompleteURLs(t *testing.T) {
+	t.Parallel()
+
+	testcases := map[string]string{
+		"organization URL":        "https://buildkite.com/buildkite",
+		"agents URL without ID":   "https://buildkite.com/organizations/buildkite/agents",
+		"agents URL trailing sep": "https://buildkite.com/organizations/buildkite/agents/",
+		"empty slug":              "buildkite/",
+	}
+
+	for name, input := range testcases {
+		input := input
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			conf := config.New(afero.NewMemMapFs(), nil)
+			conf.SelectOrganization("testing", true)
+
+			if _, _, err := parseAgentArg(input, conf); err == nil {
+				t.Errorf("expected an error for %q, got none", input)
+			}
+		})
+	}
+}
+
 func TestParseAgentArg(t *testing.T) {
 	t.Parallel()
 
@@ -42,7 +67,10 @@ func TestParseAgentArg(t *testing.T) {
 
 			conf := config.New(afero.NewMemMapFs(), nil)
 			conf.SelectOrganization("testing", true)
-			org, agent := parseAgentArg(testcase.url, conf)
+			org, agent, err := parseAgentArg(testcase.url, conf)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
 
 			if org != testcase.org {
 				t.Error("parsed organization slug did not match expected")
